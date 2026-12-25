@@ -1,14 +1,18 @@
 """Composition root. Concrete providers, repository and strategies meet here."""
 
+import asyncio
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import aclosing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from uuid import uuid4
 
-from vesper.agents.base import BaseAgent
+from vesper.agents.base import AgentError, AgentText, BaseAgent
 from vesper.agents.registry import AgentRegistry
 from vesper.context.manager import ContextManager
-from vesper.core.repository import SessionRepository
+from vesper.core.events import Request
+from vesper.core.messages import ContextSnapshot
+from vesper.core.repository import SessionRepository, StorageError
 from vesper.core.runtime import ConversationRuntime
 from vesper.providers.base import ProviderError
 from vesper.providers.registry import PROVIDERS, ProviderSpec
@@ -44,6 +48,53 @@ class VesperApp:
     sessions: SessionRepository
     backends: Mapping[str, Backend]
     agents: AgentRegistry = field(default_factory=AgentRegistry)
+
+    async def run_child(self, parent_id: str, agent_name: str, instruction: str) -> str:
+        """Run a named, text-only worker under an active root lease, without a new user turn."""
+        journal = self.sessions.journal
+        definition, _ = self.agents.resolve(agent_name)
+        if journal is None or definition.tools or not instruction.strip():
+            raise AgentError("子任务仅支持有明确指令的无工具 Agent。")
+        child = uuid4().hex
+        name, model = journal.begin_child(parent_id, child, agent_name)
+        status = "failed"
+        try:
+            if self.backends[name].provider is None:
+                raise AgentError("外部运行时尚未支持隔离子任务。")
+            worker = self.connect(name, model, agent_name)
+            # Only pass the delegated instructions. Never copy the parent transcript.
+            prompt = definition.system_prompt
+            entries = (("user", instruction),)
+            if prompt:
+                entries = (("system", prompt), *entries)
+            request = Request(
+                child,
+                child,
+                name,
+                model,
+                instruction,
+                agent_name,
+                snapshot=ContextSnapshot(entries),
+            )
+            parts = []
+            async with asyncio.timeout(60), aclosing(worker.agent.run(request)) as stream:
+                async for fragment in stream:
+                    if not isinstance(fragment, AgentText):
+                        raise AgentError("子任务不允许执行工具。")
+                    parts.append(fragment.text)
+            status = "completed"
+            return "".join(parts)
+        except asyncio.CancelledError:
+            status = "cancelled"
+            raise
+        finally:
+            journal.finish_child(parent_id, child, status)
+
+    def resume_run(self, session_id: str) -> tuple[ConversationRuntime, Request]:
+        if self.sessions.journal is None:
+            raise StorageError("当前存储不支持检查点。")
+        request = self.sessions.journal.latest(session_id)
+        return self.connect(request.provider, request.model, request.agent), request
 
     def switch_model(
         self,

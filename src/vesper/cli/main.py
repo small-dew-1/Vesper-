@@ -9,7 +9,15 @@ from importlib.metadata import version
 from uuid import uuid4
 
 from vesper.app.bootstrap import BACKENDS, VesperApp, open_app
-from vesper.core.events import Finished, Request, Started, TextDelta
+from vesper.core.events import (
+    CheckpointSaved,
+    Finished,
+    Request,
+    Started,
+    TextDelta,
+    ToolFinished,
+    ToolStarted,
+)
 from vesper.core.repository import SessionRepository, StorageError
 from vesper.core.runtime import ConversationRuntime
 from vesper.providers.base import ProviderError
@@ -31,6 +39,8 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("sessions", help="列出本地会话")
     resume = commands.add_parser("resume", help="查看并继续会话")
     resume.add_argument("id", help="会话 ID")
+    for command in (chat, resume):
+        command.add_argument("--agent", default="chat", help="选择 chat 或 tools，默认 chat")
     return app
 
 
@@ -60,6 +70,12 @@ async def reply(chat: ConversationRuntime, request: Request) -> bool:
                     print("晚星  ", end="", flush=True)
                 elif isinstance(event, TextDelta):
                     print(visible(event.text), end="", flush=True)
+                elif isinstance(event, ToolStarted):
+                    print(f"\n  · 调用 {visible(event.name)}", flush=True)
+                elif isinstance(event, ToolFinished):
+                    print(f"  · 完成 {visible(event.name)}", flush=True)
+                elif isinstance(event, CheckpointSaved):
+                    print(f"  · 已保存第 {event.step} 步\n晚星  ", end="", flush=True)
                 elif isinstance(event, Finished):
                     print()
                     if event.detail:
@@ -93,17 +109,20 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
         model = app.backends[name].select_model(args.model)
 
     try:
-        chat = app.connect(name, model)
+        chat = app.connect(name, model, args.agent)
     except ProviderError as exc:
         if args.command == "resume":
             print(f"只读模式 · {exc}", file=sys.stderr)
-            return 0
-        raise
+            chat = None
+        else:
+            raise
     if args.command == "chat":
         backend = app.backends[name]
         label = backend.label if backend.fixed_model else f"{backend.label} · {visible(model)}"
         print(f"新会话 {sid}  ·  {label}")
-    print("输入 /model 查看或切换模型，/exit 退出，生成中按 Ctrl+C 停止。")
+    print(
+        "/model 切换模型，/agent 切换助手，/continue 恢复检查点，/exit 退出，生成中按 Ctrl+C 停止。"
+    )
     code = 0
     while True:
         try:
@@ -116,6 +135,26 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
         if not text:
             continue
         words = text.split()
+        if words[0] == "/agent":
+            if len(words) != 2:
+                print(f"当前 {args.agent}。/agent <名称>，可用：{', '.join(app.agents.names())}")
+                continue
+            try:
+                chat = app.connect(name, model, words[1])
+                args.agent = words[1]
+                print(f"当前 Agent：{visible(args.agent)}")
+            except ProviderError as exc:
+                print(str(exc), file=sys.stderr)
+            continue
+        if text == "/continue":
+            try:
+                resumed, req = app.resume_run(sid)
+                if (req.provider, req.model) != (name, model):
+                    raise StorageError("会话模型已变化，请重新加载会话。")
+                code = 0 if await reply(resumed, req) else 1
+            except (ProviderError, StorageError) as exc:
+                print(str(exc), file=sys.stderr)
+            continue
         if words[0] == "/model":
             if len(words) == 1:
                 print(
@@ -143,6 +182,7 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
                     target,
                     words[2] if len(words) == 3 else None,
                     confirmed=True,
+                    agent_name=args.agent,
                 )
             except (ProviderError, StorageError) as exc:
                 print(str(exc), file=sys.stderr)
@@ -150,6 +190,9 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
             chat = switched
             name, model = chat.target
             print(f"已切换到 {name} / {visible(model)}，继续当前会话。")
+            continue
+        if chat is None:
+            print("只读模式，请通过 /model 选择可用后端。", file=sys.stderr)
             continue
         req = Request(sid, uuid4().hex, name, model, text)
         code = 0 if await reply(chat, req) else 1
