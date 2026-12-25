@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Literal, Protocol, TypedDict
 
 
@@ -12,6 +12,6 @@ class ProviderError(Exception):
 
 
 class Provider(Protocol):
-    def stream(self, model: str, messages: list[Message]) -> AsyncIterator[str]:
+    def stream(self, model: str, messages: list[Message]) -> AsyncGenerator[str, None]:
         """Yield visible text. Raise ProviderError for an incomplete response."""
         ...

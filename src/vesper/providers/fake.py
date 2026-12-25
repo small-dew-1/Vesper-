@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 
 from .base import Message, ProviderError
 
@@ -11,7 +11,7 @@ class FakeProvider:
         self.delay = delay
         self.fail = fail
 
-    async def stream(self, model: str, messages: list[Message]) -> AsyncIterator[str]:
+    async def stream(self, model: str, messages: list[Message]) -> AsyncGenerator[str, None]:
         yield "收到："
         for char in messages[-1]["content"]:
             await asyncio.sleep(self.delay)
