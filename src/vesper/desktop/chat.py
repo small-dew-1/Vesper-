@@ -160,7 +160,8 @@ class Conversation(QWidget):
         layout = QVBoxLayout(cover)
         layout.setSpacing(10)
         layout.addStretch(5)
-        layout.addWidget(Dusk())
+        self.art = Dusk()
+        layout.addWidget(self.art)
         layout.addWidget(label("你好，我是晚星", "headline"), 0, Qt.AlignCenter)
         self.subtitle = label("当前为离线回声模式，连接模型后即可开始智能对话。", "sub")
         self.subtitle.setWordWrap(True)
@@ -190,6 +191,10 @@ class Conversation(QWidget):
         bar.valueChanged.connect(self._track)
         bar.rangeChanged.connect(self._scroll)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.art.setVisible(event.size().height() >= 335)
+
     def _track(self, value):
         self.follow = value >= self.scroll.verticalScrollBar().maximum() - 32
 
@@ -204,7 +209,7 @@ class Conversation(QWidget):
         return row
 
     def show_history(self, history: list[Transcript]):
-        # Keep the widget count bounded for multi-year conversations. The runtime
+        # Limit initial widget creation for long conversations. The runtime
         # selects its own context independently of the visible history.
         while self.rows.count() > 1:
             self.rows.takeAt(0).widget().deleteLater()

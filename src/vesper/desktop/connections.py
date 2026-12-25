@@ -3,6 +3,7 @@
 from functools import partial
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -19,7 +20,16 @@ from vesper.providers.base import ProviderError
 from vesper.settings import API_ENDPOINTS
 
 from .jobs import Job
-from .style import button, label
+from .style import button, icon, label
+
+
+class Choice(QComboBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self) as painter:
+            icon("down", size=16).paint(
+                painter, self.width() - 23, (self.height() - 16) // 2, 16, 16
+            )
 
 
 def model_title(target):
@@ -68,7 +78,7 @@ class Connections(QDialog):
         form.setSpacing(12)
         form.addWidget(label("模型与连接", "title"))
         form.addWidget(label("选择当前对话使用的连接。登录与密钥设置对本机配置生效。", "sub"))
-        self.provider = QComboBox()
+        self.provider = Choice()
         self.provider.setAccessibleName("连接后端")
         for key, title in [
             ("fake", "本地回声 · 离线"),
@@ -103,7 +113,7 @@ class Connections(QDialog):
         form.addSpacing(5)
         form.addWidget(label("对话模型"))
         row = QHBoxLayout()
-        self.model = QComboBox()
+        self.model = Choice()
         self.model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.model.setAccessibleName("对话模型")
         row.addWidget(self.model, 1)

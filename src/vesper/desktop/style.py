@@ -94,6 +94,7 @@ QLabel#brand { font-family:"Segoe UI"; font-size:23px; font-weight:700; color:#3
 QLineEdit, QComboBox { border:1px solid #e3e2ee; background:#fff; padding:8px; border-radius:9px; }
 QLineEdit:focus, QComboBox:focus { border-color:#a99aed; }
 QComboBox::drop-down { border:none; width:26px; }
+QComboBox::down-arrow { image:none; }
 QComboBox QAbstractItemView { background:white; selection-background-color:#e8e4fc; selection-color:#483798; }
 QListWidget { background:transparent; border:none; outline:none; }
 QListWidget::item { color:#555269; padding:10px 6px; border-radius:8px; }

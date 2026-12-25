@@ -276,3 +276,19 @@ def test_plain_text_and_wrapping(window):
     assert row.body.height() > row.body.fontMetrics().height() * 3
     row.copy.click()
     assert QApplication.clipboard().text() == row.body.toPlainText()
+
+
+def test_compact_view_and_history_batches(window):
+    from vesper.core.repository import Transcript
+
+    w = window
+    w.resize(820, 510)
+    until(lambda: not w.chat.art.isVisible())
+    assert w.height() <= 510 and w.composer.send.isVisible()
+    rows = [Transcript(str(i), "ok", "completed") for i in range(24)]
+    w.chat.show_history(rows)
+    assert len(w.chat.earlier) == 4
+    w.chat.rows.itemAt(0).widget().click()
+    until(lambda: not w.chat.earlier)
+    assert w.chat.rows.itemAt(0).widget().body.toPlainText() == "0"
+    assert w.chat.rows.itemAt(46).widget().body.toPlainText() == "23"

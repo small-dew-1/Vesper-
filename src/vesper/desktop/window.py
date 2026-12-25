@@ -48,8 +48,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Vesper  ·  晚星")
         self.setWindowIcon(icon("logo", size=64))
         self.setStyleSheet(STYLE)
-        self.resize(1120, 760)
-        self.setMinimumSize(820, 590)
+        # availableGeometry is in logical pixels, including on high-DPI displays.
+        screen = self.screen().availableGeometry()
+        self.setMinimumSize(760, 440)
+        self.resize(min(1120, screen.width() - 36), min(760, screen.height() - 56))
         self.sid = uuid4().hex
         self.target = ("fake", "echo")
         self.agent = "chat"

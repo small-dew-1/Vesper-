@@ -2,7 +2,7 @@
 
 from random import Random
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -10,8 +10,12 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 class Dusk(QWidget):
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(166)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMaximumHeight(166)
+        self.setMinimumHeight(0)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+
+    def sizeHint(self):
+        return QSize(470, 166)
 
     def paintEvent(self, event):
         with QPainter(self) as p:
