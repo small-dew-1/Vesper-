@@ -1,5 +1,13 @@
 # 版本记录
 
+## 0.2.0 · Codex 登录与多模型管理
+
+- 加入 `doctor`、`connect`、`disconnect`、`models` 和会话内 `/connect`、`/doctor`、`/models`。切换后端前预览将携带的历史，保留原有确认步骤。
+- 通过本机 Codex app-server 复用 ChatGPT 登录，支持设备码授权、按账号发现模型、临时线程对话和中断。隔离能力依赖实验性协议，不支持时停止连接。
+- 增加 OpenAI Chat Completions 后端，和 DeepSeek 共享流式传输。支持系统密钥库、环境变量覆盖和按地址隔离的密钥。默认后端仍为离线 fake。
+- Windows 上 93 项自动化测试通过。实测本机 Codex 回复及 Windows 凭据管理器读写与清理。设备码授权、DeepSeek 和 OpenAI API 使用模拟响应验证。
+- 保持 SQLite `user_version=1`。v0.1.0、v0.1.1、v0.1.2 与 v0.2.0 四个安装包在同一临时库完成 7 轮交替读写，完整性与外键检查通过。升级时运行 `uv sync --locked`。
+
 ## 0.1.2 · 共享上下文与工具执行
 
 - 新增会话内 `/model`、`/agent`、`/continue`。切换模型时沿用统一会话历史，跨后端需要确认。

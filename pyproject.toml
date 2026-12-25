@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vesper-personal-agent"
-version = "0.1.2"
+version = "0.2.0"
 description = "Vesper · A local-first personal agent"
 requires-python = ">=3.11"
 dependencies = [

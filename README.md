@@ -2,11 +2,11 @@
 
 > 天色渐晚，我们接着上次聊。
 
-Vesper 是一个以本地数据为基础的个人智能体。v0.1.2 支持终端对话、DeepSeek 流式回复、会话内切换模型、只读工具调用和检查点恢复。桌面端、Codex 和跨会话长期记忆仍在规划中。
+Vesper 是一个以本地数据为基础的个人智能体。v0.2.0 支持复用本机 Codex 登录、通过 API Key 连接 DeepSeek 和 OpenAI、会话内切换模型、只读工具调用和检查点恢复。桌面端和跨会话长期记忆仍在规划中。
 
 ## 在 Windows 上运行
 
-需要 Python 3.11+ 和 SQLite 3.35+。在仓库根目录打开 PowerShell。已有项目虚拟环境时，直接从第三行运行。
+需要 Python 3.11+ 和 SQLite 3.35+。在仓库根目录打开 PowerShell。从旧版升级时请重新执行 `uv sync --locked` 安装密钥库依赖。
 
 ```powershell
 python -m pip install uv
@@ -23,6 +23,46 @@ uv sync --locked
 
 把尖括号及其中的文字替换为实际值。激活虚拟环境后可直接使用 `vesper`。在其他平台使用 `uv sync --locked` 后执行 `uv run vesper chat`。
 
+## 选择连接
+
+连接交互参考 [Astra](https://github.com/ZihangHe13123/Astra)。`connect` 管理身份，`chat` 和 `/model` 选择本次会话使用的模型。以下命令在项目根目录执行。
+
+| 后端 | 认证与用量 | 模型选择 | 可用 Agent |
+| --- | --- | --- | --- |
+| fake | 本地离线 | 固定 echo | chat、tools |
+| codex | 本机 Codex 的 ChatGPT 登录，使用账号额度 | 自动选择账号默认模型，也可指定 | chat |
+| deepseek | DeepSeek API Key，按 API 计费 | 显式指定 | chat、tools |
+| openai | OpenAI API Key，按 API 计费 | 显式指定 | chat |
+
+### 复用本机 Codex
+
+```powershell
+.\.venv\Scripts\vesper.exe doctor
+.\.venv\Scripts\vesper.exe models codex
+.\.venv\Scripts\vesper.exe chat --provider codex
+```
+
+请确保终端能找到 `codex`。已有 ChatGPT 登录时直接开聊。未登录时运行 `vesper connect codex`，在交互式终端按提示完成官方设备授权，或先运行 `codex login`。登录由本机 Codex 管理，会影响共用该配置的客户端。若 Codex 正在使用 API Key，Vesper 会提示改用独立的 openai 后端，不会自动替你切换计费方式。
+
+通过 [Codex app-server](https://developers.openai.com/codex/app-server/) 的标准输入输出接入。Vesper 不读取 auth.json，不保存令牌。每轮在空临时目录启动独立进程和临时线程，发送选定的本地历史与当前输入。请求只读策略、禁用执行环境、隔离内建工具与 MCP，拒绝服务端审批。模型推理仍需联网。Codex 自身的账号、服务端指令和诊断数据由 Codex 管理。
+
+本机验证版本为 `0.180.0-alpha.5.1`。隔离依赖实验性协议 `isolatedDynamicTools`，启动时检查 CLI 的协议定义，返回的隔离状态或模型不匹配时阻止发送对话。首次检查可能需要几秒。若版本不支持，升级 Codex 或自行选择 API 后端。`vesper disconnect codex` 只在当前 Vesper 数据目录写入停用标记，不登出本机账号。重新连接用 `vesper connect codex`。
+
+### 使用 API Key
+
+```powershell
+.\.venv\Scripts\vesper.exe connect deepseek
+.\.venv\Scripts\vesper.exe models deepseek
+$model = Read-Host "输入列表中支持对话的模型名"
+.\.venv\Scripts\vesper.exe chat --provider deepseek --model $model
+```
+
+将三条命令中的 `deepseek` 换成 `openai` 即可使用 OpenAI API。两个后端固定使用各自的官方地址。模型列表可能包含不支持 Chat Completions 的模型，实际能力以请求结果为准。
+
+交互输入时隐藏密钥。通过模型列表接口验证后才写入系统密钥库，验证失败保留旧值。保存范围按 VESPER_HOME、供应商和 API 地址区分。更换数据目录后需重新连接。原生密钥库不可用时可使用环境变量。若密钥权限不含模型列表读取，也可以用环境变量和明确的模型名直接对话。
+
+环境变量 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY` 优先，存在时 `connect` 只验证，不复制到密钥库。`doctor` 仅检查 API 密钥来源，不验证远端权限。`vesper disconnect deepseek` 或 `vesper disconnect openai` 删除当前配置保存的密钥，不会撤销供应商密钥或清除环境变量。已打开的 API 对话需退出重开以丢弃缓存的凭据。请勿把密钥粘贴到聊天消息、命令行参数或仓库中。
+
 ## 试用工具与模型切换
 
 运行 `.\.venv\Scripts\vesper.exe chat --agent tools`，输入“现在几点了？”。离线后端会生成一次工具请求，取得本机带时区的时间，再将结果交给下一次模型调用。离线模式仅通过“时间”“几点”或 time 触发演示。
@@ -31,14 +71,16 @@ uv sync --locked
 | --- | --- |
 | `/agent`、`/agent tools`、`/agent chat` | 查看并切换命名 Agent。默认 chat 仅对话，重新打开窗口也默认使用 chat |
 | `/model` | 查看当前后端、模型及可切换的后端 |
-| `/model deepseek <模型名>`、`/model fake` | 在当前会话切换。跨后端需输入 yes。切换时检查本地配置，远程模型可用性由实际请求确认 |
+| `/connect [后端]`、`/doctor` | 连接或检查状态，保留当前会话选择 |
+| `/models [后端]` | 列出模型，省略后端时查询当前连接 |
+| `/model codex [模型名]`、`/model openai <模型名>`、`/model deepseek <模型名>`、`/model fake` | 跨后端切换前预览最近最多 10 轮成功对话，输入 yes 确认。使用 tools 时先通过 `/agent chat` 切回普通对话再连接纯文本模型 |
 | `/continue` | 使用最近一次未完成工具轮次的原 Agent 和完整检查点发起新一轮。不会接着输出中断的半句话 |
 
 从 `resume <会话ID>` 进入原会话后也可运行 `/continue`。当前模型、原请求和工具授权必须匹配。只允许恢复最近一轮，且最后一个步骤必须是完整检查点。若某个工具已开始但其结果尚未确认，需人工核对，不会自动重放。普通对话无工具检查点。
 
-## 连接 DeepSeek
+## 临时使用 DeepSeek 环境变量
 
-只从环境变量 DEEPSEEK_API_KEY 获取密钥，不读取 .env。模型名由用户明确提供。在 PowerShell 7 中可以用以下方式临时输入，避免写入终端命令历史。
+Vesper 不读取 .env。在 PowerShell 7 中可以用以下方式临时输入，避免写入终端命令历史。
 
 ```powershell
 $env:DEEPSEEK_API_KEY = Read-Host -MaskInput "DeepSeek API Key"
@@ -46,7 +88,7 @@ $model = Read-Host "可用的 DeepSeek 模型名"
 .\.venv\Scripts\vesper.exe chat --provider deepseek --model $model
 ```
 
-继续 DeepSeek 会话时需保留该环境变量。用完可执行 `Remove-Item Env:DEEPSEEK_API_KEY`。没有密钥时仍能只读查看记录。使用在线服务会将当前输入及此会话最近 10 个完整轮次发往 [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion)，可能产生费用。不要把密钥粘贴到聊天消息中。
+用完可执行 `Remove-Item Env:DEEPSEEK_API_KEY`。没有凭据时仍能只读查看记录。在线对话会将当前输入及此会话最近最多 10 个成功轮次发往所选后端，可能产生费用。
 
 工具模式会额外发送工具定义及该轮的工具结果。为避免依赖历史推理内容，适配器只在工具模式显式关闭思考模式。请选用支持相应参数的模型，参见 [DeepSeek 工具调用](https://api-docs.deepseek.com/guides/tool_calls)。同一轮可能产生多次模型请求。
 
@@ -68,7 +110,7 @@ uv run ruff format --check src tests
 uv build --wheel
 ```
 
-离线测试使用临时数据目录和模拟 HTTP 响应。Windows 测试还会启动独立隐藏控制台检查 Ctrl+C。真实账号可用无隐私的测试消息验证流式回复、中断和重启续聊。
+离线测试使用临时数据目录、模拟 HTTP 响应、Codex 协议回放和本地管道子进程。Windows 测试还会启动独立隐藏控制台检查 Ctrl+C。真实账号可用无隐私的测试消息验证流式回复、中断和重启续聊。
 
 ## 一条消息如何执行
 
@@ -79,6 +121,8 @@ uv build --wheel
 5. 运行时管理续租、取消和结果保存。客户端中途放弃消费时，使用 `contextlib.aclosing` 关闭事件流，释放上游资源。
 
 ### 扩展入口
+
+[连接用例](src/vesper/app/connections.py) 负责模型发现、认证与诊断，供 CLI 和未来桌面端复用。[CodexAgent](src/vesper/agents/codex.py) 通过外部运行时接口消费同一份上下文快照。[CompletionsProvider](src/vesper/providers/completions.py) 实现共用的 API 流式传输，供应商按能力单独启用工具。
 
 | 想增加的能力 | 实现接口 | 组装或注册位置 |
 | --- | --- | --- |
