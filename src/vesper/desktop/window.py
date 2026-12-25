@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from functools import partial
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QFont, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from vesper.core.events import Finished, Request, Started, TextDelta
 
 from .chat import Composer, Conversation
+from .connections import Connections, model_title
 from .jobs import Job, converse, read_page
 from .sidebar import Sidebar
 from .style import STYLE, button, icon, label
@@ -47,12 +48,13 @@ class MainWindow(QMainWindow):
         self.runs: dict[str, Running] = {}
         self.drafts = {}
         self.agents = {}
-        self.loading = False
+        self.loading = True
         self.readonly = ""
         self.revision = 0
         self.history = []
         self.answer = None
         self.sessions = []
+        self.dialog = None
         base = QWidget()
         base.setObjectName("base")
         self.setCentralWidget(base)
@@ -64,6 +66,8 @@ class MainWindow(QMainWindow):
         self.sidebar.new.clicked.connect(self.new_session)
         self.sidebar.selected.connect(self.select)
         self.sidebar.reload.clicked.connect(self.refresh)
+        self.sidebar.settings.show()
+        self.sidebar.settings.clicked.connect(self.settings)
         QShortcut("Ctrl+N", self, self.new_session)
         QShortcut("Ctrl+K", self, self.focus_search)
         main = QVBoxLayout()
@@ -79,6 +83,9 @@ class MainWindow(QMainWindow):
         self.title = label("新对话", "title")
         self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.top.addWidget(self.title, 1)
+        self.models = button(glyph="model", kind="outline", tip="选择模型", color="#6451c3")
+        self.models.clicked.connect(self.settings)
+        self.top.addWidget(self.models)
         main.addWidget(header)
         body = QWidget()
 
@@ -88,6 +95,10 @@ class MainWindow(QMainWindow):
         content.setContentsMargins(32, 0, 32, 22)
         content.setSpacing(10)
         self.chat = Conversation()
+        self.connect_button = button("  连接模型", "settings", "outline", color="#6451c3")
+        self.connect_button.clicked.connect(self.settings)
+        self.chat.suggestions.addWidget(self.connect_button)
+        self.chat.suggestions.addStretch()
         content.addWidget(self.chat, 1)
         self.notice = label("", "notice")
         self.notice.setWordWrap(True)
@@ -127,12 +138,35 @@ class MainWindow(QMainWindow):
         self.sidebar.search.setFocus()
         self.sidebar.search.selectAll()
 
+    def settings(self):
+        if self.dialog or self.loading or self.sid in self.runs:
+            return
+        self.dialog = Connections(self, self.sid, self.target, self.history)
+        self.dialog.switched.connect(self.use_model)
+        self.dialog.finished.connect(self.settings_closed)
+        self.dialog.open()
+
+    def use_model(self, target):
+        self.target = target
+        self.agent = "chat"
+        self.readonly = ""
+        self.notice.hide()
+        self.controls()
+
+    def settings_closed(self):
+        self.dialog = None
+        if self.closing:
+            self.close()
+        else:
+            self.refresh()
+
     def changeEvent(self, event):
         super().changeEvent(event)
         if (
             event.type() == QEvent.ActivationChange
             and self.isActiveWindow()
             and hasattr(self, "edit")
+            and not self.loading
             and not self.closing
         ):
             self.refresh()
@@ -181,6 +215,8 @@ class MainWindow(QMainWindow):
             if selected:
                 self.target = (selected.provider, selected.model)
                 self.title.setText(" ".join(selected.title.split()))
+            if self.readonly and not page.readonly:
+                self.notice.hide()
             self.readonly = page.readonly
             live = self.runs.get(self.sid)
             if live:
@@ -200,6 +236,18 @@ class MainWindow(QMainWindow):
 
     def controls(self):
         busy = self.sid in self.runs
+        for widget in (self.models, self.sidebar.settings, self.connect_button):
+            widget.setEnabled(not self.loading and not busy)
+        name = model_title(self.target)
+        self.models.setText(
+            "  " + self.models.fontMetrics().elidedText(name, Qt.ElideRight, 235) + "   ▾"
+        )
+        self.chat.subtitle.setText(
+            "当前为离线回声模式，连接模型后即可开始智能对话。"
+            if self.target[0] == "fake"
+            else "天色渐晚，我们接着上次聊。"
+        )
+        self.connect_button.setText("  连接模型" if self.target[0] == "fake" else "  切换模型")
         send = self.composer.send
         send.setEnabled(
             busy
@@ -275,6 +323,11 @@ class MainWindow(QMainWindow):
         self.notice.show()
 
     def closeEvent(self, event):
+        if self.dialog:
+            event.ignore()
+            self.closing = True
+            self.dialog.reject()
+            return
         if self.jobs:
             self.closing = True
             self.setEnabled(False)

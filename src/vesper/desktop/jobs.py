@@ -77,6 +77,7 @@ class Job(QThread):
             self.error = "操作失败，请检查连接后重试。"
         finally:
             self.task = None
+            self.operation = None  # Release short-lived closures such as a key input.
 
 
 @dataclass

@@ -76,6 +76,10 @@ def label(text="", kind=""):
 STYLE = """
 QFrame#rail { background:#f6f6fc; border-right:1px solid #ecebf4; }
 QFrame#header { border-bottom:1px solid #efedf5; }
+QDialog QPlainTextEdit { background:#f7f6fc; border-radius:8px; padding:8px; }
+QMenu { border:1px solid #e3e1ee; padding:5px; }
+QMenu::item { padding:8px 18px; }
+QMenu::item:selected { background:#ebe8fa; }
 QLabel#brand { font-family:"Segoe UI"; font-size:23px; font-weight:700; color:#302a50; }
 QLineEdit, QComboBox { border:1px solid #e3e2ee; background:#fff; padding:8px; border-radius:9px; }
 QLineEdit:focus, QComboBox:focus { border-color:#a99aed; }

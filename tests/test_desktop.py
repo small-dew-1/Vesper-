@@ -40,6 +40,7 @@ def window(qt, monkeypatch, tmp_path):
     w = MainWindow()
     w.show()
     until(lambda: not w.jobs)
+    assert not w.readonly and not w.loading, w.notice.text()
     yield w
     w.close()
     until(lambda: not w.jobs)
@@ -136,3 +137,99 @@ def test_change_session_during_stream(window):
     assert w.history[0].reply == "收到：" + "first" * 15
     w.sidebar.search.setText("first")
     assert sum(not w.sidebar.list.item(i).isHidden() for i in range(2)) == 1
+
+
+def test_switch_confirmation_model_failure_and_read_only(window, monkeypatch):
+    from vesper.desktop.connections import Connections
+    from vesper.settings import ApiEndpoint
+
+    monkeypatch.setattr(ApiEndpoint, "saved", lambda self: None)
+    w = window
+    w.edit.setPlainText("first")
+    w.submit()
+    until(lambda: not w.jobs)
+    w.models.click()
+    d = w.dialog
+    until(lambda: not d.job)
+    d.provider.setCurrentIndex(d.provider.findData("deepseek"))
+    until(lambda: not d.job)
+    assert d.preview[0]["content"] == "first"
+    d.model.setCurrentText("test")
+    monkeypatch.setattr(Connections, "confirm", lambda self: False)
+    d.apply.click()
+    assert w.target == ("fake", "echo")
+    monkeypatch.setattr(Connections, "confirm", lambda self: True)
+    d.apply.click()
+    until(lambda: not d.job)
+    assert "DEEPSEEK_API_KEY" in d.message.text() and w.target == ("fake", "echo")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-secret")
+    d.apply.click()
+    until(lambda: w.dialog is None and not w.jobs)
+    assert w.target == ("deepseek", "test")
+    monkeypatch.delenv("DEEPSEEK_API_KEY")
+    w.refresh()
+    until(lambda: not w.jobs)
+    assert w.readonly and w.history[0].text == "first"
+    with open_app() as app:
+        assert "test-secret" not in "".join(app.sessions.db.iterdump())
+
+
+def test_connect_masked_key_and_catalog(window, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from PySide6.QtWidgets import QLineEdit
+
+    from vesper.app import connections
+    from vesper.settings import ApiEndpoint
+
+    saved = Mock()
+    monkeypatch.setattr(ApiEndpoint, "saved", lambda self: "private" if saved.called else None)
+    monkeypatch.setattr(ApiEndpoint, "save", saved)
+    monkeypatch.setattr(
+        connections.CompletionsProvider, "models", AsyncMock(return_value=["demo", "new"])
+    )
+    window.settings()
+    d = window.dialog
+    until(lambda: not d.job)
+    d.provider.setCurrentIndex(d.provider.findData("openai"))
+    until(lambda: not d.job)
+    assert d.secret.echoMode() == QLineEdit.Password
+    d.secret.setText("private")
+    d.login.click()
+    until(lambda: not d.job)
+    saved.assert_called_once_with("private")
+    assert not d.secret.text() and d.model.count() == 2
+    assert "private" not in d.status.text() + d.message.text()
+    d.reject()
+    assert window.target == ("fake", "echo")
+
+
+def test_cancel_device_login(window, monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from vesper.app import connections
+
+    cancelled = []
+
+    async def wait_for_user(show):
+        show("https://auth.openai.com/codex/device", "private")
+        try:
+            await asyncio.sleep(60)
+        finally:
+            cancelled.append(True)
+
+    monkeypatch.setattr(connections, "diagnose", AsyncMock(return_value="未登录"))
+    monkeypatch.setattr(connections.client, "connect", wait_for_user)
+    window.settings()
+    d = window.dialog
+    until(lambda: not d.job)
+    d.provider.setCurrentIndex(d.provider.findData("codex"))
+    until(lambda: not d.job)
+    d.login.click()
+    until(lambda: d.device.isVisible())
+    d.reject()
+    until(lambda: window.dialog is None and not window.jobs)
+    assert cancelled
+    with open_app() as app:
+        assert "private" not in "".join(app.sessions.db.iterdump())
