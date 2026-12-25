@@ -1,5 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
+
+from .messages import ContextSnapshot
 
 Status = Literal["completed", "cancelled", "failed", "interrupted"]
 
@@ -13,6 +15,7 @@ class Request:
     text: str
     agent: str = "chat"
     resume_from: str | None = None
+    snapshot: ContextSnapshot | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)

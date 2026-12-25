@@ -4,7 +4,7 @@ from contextlib import aclosing
 
 from vesper.core.messages import Message
 
-from .schemas import ModelCompleted, ModelEvent, ModelRequest, ModelText
+from .schemas import ModelCapabilities, ModelCompleted, ModelEvent, ModelRequest, ModelText
 
 
 class ProviderError(Exception):
@@ -13,6 +13,8 @@ class ProviderError(Exception):
 
 class BaseProvider(ABC):
     """One model call. Adapters own transport details, never conversation state."""
+
+    capabilities = ModelCapabilities()
 
     @abstractmethod
     def stream_events(self, request: ModelRequest) -> AsyncGenerator[ModelEvent, None]:

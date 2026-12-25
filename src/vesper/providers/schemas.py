@@ -6,6 +6,12 @@ from vesper.core.messages import Message
 
 
 @dataclass(frozen=True)
+class ModelCapabilities:
+    history_turns: int = 10
+    tool_calling: bool = False
+
+
+@dataclass(frozen=True)
 class ModelRequest:
     model: str
     messages: list[Message]

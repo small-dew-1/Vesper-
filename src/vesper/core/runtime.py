@@ -3,9 +3,10 @@ import logging
 import time
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from vesper.agents.base import AgentError, BaseAgent
+from vesper.context.manager import ContextManager
 
 from .events import Event, Finished, Request, Started, TextDelta
 from .repository import SessionRepository, StorageError
@@ -29,11 +30,15 @@ class ConversationRuntime:
         agent: BaseAgent,
         *,
         target: tuple[str, str] | None = None,
+        context: ContextManager | None = None,
+        agent_name: str = "chat",
         renew_seconds: float = RENEW_SECONDS,
     ):
         self.sessions = sessions
         self.agent = agent
         self.target = target
+        self.context = context
+        self.agent_name = agent_name
         self.renew_seconds = renew_seconds
         self._active: dict[str, _Run] = {}
 
@@ -46,6 +51,8 @@ class ConversationRuntime:
 
     async def _produce(self, request: Request, queue: asyncio.Queue[str | Finished]) -> None:
         try:
+            if self.context is not None:
+                request = self.context.prepare(request)
             async with aclosing(self.agent.run(request)) as stream:
                 async for fragment in stream:
                     await queue.put(fragment.text)
@@ -64,6 +71,7 @@ class ConversationRuntime:
             raise StorageError("请求与当前模型连接不匹配，请重新连接。")
         # Reserve the turn first. Context construction runs inside the protected task
         # so a failed lookup also gets a terminal state and releases the lease.
+        request = replace(request, agent=self.agent_name)
         self.sessions.start_turn(request)
         key = request.request_id
         run = self._active[key] = _Run()
