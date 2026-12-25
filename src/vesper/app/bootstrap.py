@@ -51,7 +51,7 @@ class VesperApp:
         if backend is None:
             raise ProviderError("当前版本不支持该后端，请升级 Vesper。")
         agent = backend.build_agent(self.sessions, model)
-        return ConversationRuntime(self.sessions, agent)
+        return ConversationRuntime(self.sessions, agent, target=(name, model))
 
 
 @contextmanager

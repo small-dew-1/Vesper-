@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from vesper.agents.base import AgentError, BaseAgent
 
 from .events import Event, Finished, Request, Started, TextDelta
-from .repository import SessionRepository
+from .repository import SessionRepository, StorageError
 
 logger = logging.getLogger(__name__)
 RENEW_SECONDS = 10
@@ -24,10 +24,16 @@ class ConversationRuntime:
     """One instance per client event loop. All methods run on that loop."""
 
     def __init__(
-        self, sessions: SessionRepository, agent: BaseAgent, *, renew_seconds: float = RENEW_SECONDS
+        self,
+        sessions: SessionRepository,
+        agent: BaseAgent,
+        *,
+        target: tuple[str, str] | None = None,
+        renew_seconds: float = RENEW_SECONDS,
     ):
         self.sessions = sessions
         self.agent = agent
+        self.target = target
         self.renew_seconds = renew_seconds
         self._active: dict[str, _Run] = {}
 
@@ -52,6 +58,10 @@ class ConversationRuntime:
         await queue.put(outcome)
 
     async def send(self, request: Request) -> AsyncGenerator[Event, None]:
+        # Clients may switch models while reusing a window. Check the connection
+        # before allowing a stale request to load history from a different session.
+        if self.target is not None and (request.provider, request.model) != self.target:
+            raise StorageError("请求与当前模型连接不匹配，请重新连接。")
         # Reserve the turn first. Context construction runs inside the protected task
         # so a failed lookup also gets a terminal state and releases the lease.
         self.sessions.start_turn(request)

@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from vesper.config import deepseek_key
+from vesper.settings import deepseek_key
 
 from .base import BaseProvider, ProviderError
 from .fake import FakeProvider
