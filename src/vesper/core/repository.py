@@ -1,0 +1,62 @@
+"""Contracts used by the runtime and clients. No SQLite or model dependencies."""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Protocol
+
+from .events import Request, Status
+from .messages import Message
+
+
+class StorageError(Exception):
+    """A safe message to show in either client."""
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    provider: str
+    model: str
+    title: str
+    updated_at: float
+
+
+@dataclass(frozen=True)
+class Transcript:
+    text: str
+    reply: str
+    status: str
+
+
+class HistoryReader(Protocol):
+    def recent_completed(self, session_id: str, limit: int) -> list[Message]:
+        """Return at most limit successful turns, oldest first."""
+        ...
+
+
+class SessionRepository(ABC):
+    """One turn reserves its session until finish or lease expiry."""
+
+    @abstractmethod
+    def get(self, session_id: str) -> Session: ...
+
+    @abstractmethod
+    def list_sessions(self) -> list[Session]: ...
+
+    @abstractmethod
+    def history(self, session_id: str) -> list[Transcript]: ...
+
+    @abstractmethod
+    def recent_completed(self, session_id: str, limit: int) -> list[Message]: ...
+
+    @abstractmethod
+    def start_turn(self, request: Request) -> None:
+        """Atomically claim the lease and save the user input."""
+
+    @abstractmethod
+    def renew(self, run_id: str) -> bool:
+        """Return False if the writer no longer owns the lease."""
+
+    @abstractmethod
+    def finish(self, run_id: str, status: Status, reply: str) -> bool:
+        """Commit the reply and final state together, only for the active writer."""

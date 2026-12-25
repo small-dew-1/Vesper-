@@ -1,142 +1,16 @@
-import sqlite3
-import time
-from collections.abc import Callable
-from dataclasses import dataclass
+"""Compatibility for callers using the combined v0.1.0 begin() method."""
 
-from vesper.core.events import Request, Status
-from vesper.providers.base import Message
+from vesper.context.builder import SlidingWindowContextBuilder
+from vesper.core.events import Request
+from vesper.core.messages import Message
+from vesper.core.repository import Session, Transcript
 
-from .db import StorageError
+from .sqlite_sessions import SQLiteSessionRepository
 
-LEASE_SECONDS = 60
-CONTEXT_TURNS = 10
+__all__ = ["Session", "Sessions", "Transcript"]
 
 
-@dataclass(frozen=True)
-class Session:
-    id: str
-    provider: str
-    model: str
-    title: str
-    updated_at: float
-
-
-@dataclass(frozen=True)
-class Transcript:
-    text: str
-    reply: str
-    status: str
-
-
-class Sessions:
-    """One connection per thread. Never hold a write transaction across a model call."""
-
-    def __init__(self, db: sqlite3.Connection, clock: Callable[[], float] = time.time):
-        self.db = db
-        self.clock = clock
-
-    def get(self, session_id: str) -> Session:
-        row = self.db.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
-        if row is None:
-            raise StorageError("找不到会话，请用 vesper sessions 查看会话 ID。")
-        return Session(**row)
-
-    def list_sessions(self) -> list[Session]:
-        return [
-            Session(**row)
-            for row in self.db.execute(
-                "SELECT * FROM sessions ORDER BY updated_at DESC, rowid DESC"
-            )
-        ]
-
-    def history(self, session_id: str) -> list[Transcript]:
-        rows = self.db.execute(
-            """
-            SELECT u.content, COALESCE(a.content,''),
-                   CASE WHEN t.lease_until<=? THEN 'interrupted' ELSE t.status END
-            FROM turns t JOIN messages u ON u.turn_id=t.id AND u.position=0
-            LEFT JOIN messages a ON a.turn_id=t.id AND a.position=1
-            WHERE t.session_id=? ORDER BY t.id
-        """,
-            (self.clock(), session_id),
-        )
-        return [Transcript(*row) for row in rows]
-
-    def _context(self, session_id: str) -> list[Message]:
-        rows = self.db.execute(
-            """
-            SELECT position, content FROM messages WHERE turn_id IN (
-                SELECT id FROM turns WHERE session_id=? AND status='completed'
-                ORDER BY id DESC LIMIT ?
-            ) ORDER BY turn_id, position
-        """,
-            (session_id, CONTEXT_TURNS),
-        )
-        return [
-            Message(role="user" if pos == 0 else "assistant", content=text) for pos, text in rows
-        ]
-
+class Sessions(SQLiteSessionRepository):
     def begin(self, request: Request) -> list[Message]:
-        if not request.text.strip():
-            raise StorageError("请输入非空消息。")
-        db = self.db
-        sid = request.session_id
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            now = self.clock()
-            if db.execute(
-                "SELECT 1 FROM turns WHERE request_id=?", (request.request_id,)
-            ).fetchone():
-                raise StorageError("请求已受理，请勿重复发送。")
-            db.execute(
-                """INSERT INTO sessions(id,provider,model,title,updated_at)
-                       VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING""",
-                (sid, request.provider, request.model, request.text[:40], now),
-            )
-            session = self.get(sid)
-            if (session.provider, session.model) != (request.provider, request.model):
-                raise StorageError("模型与原会话不一致，请另开会话。")
-            db.execute(
-                """UPDATE turns SET status='interrupted',lease_until=NULL
-                          WHERE session_id=? AND lease_until<=?""",
-                (sid, now),
-            )
-            if db.execute(
-                "SELECT 1 FROM turns WHERE session_id=? AND status='running'", (sid,)
-            ).fetchone():
-                raise StorageError("该会话正在回复，请稍后重试。")
-            turn = db.execute(
-                """INSERT INTO turns(request_id,session_id,status,created_at,lease_until)
-                              VALUES(?,?,'running',?,?)""",
-                (request.request_id, sid, now, now + LEASE_SECONDS),
-            )
-            db.execute("INSERT INTO messages VALUES(?,0,?)", (turn.lastrowid, request.text))
-            db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, sid))
-            return [*self._context(sid), Message(role="user", content=request.text)]
-
-    def renew(self, run_id: str) -> bool:
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            now = self.clock()
-            updated = self.db.execute(
-                """UPDATE turns SET lease_until=?
-                WHERE request_id=? AND status='running' AND lease_until>?""",
-                (now + LEASE_SECONDS, run_id, now),
-            )
-            return updated.rowcount == 1
-
-    def finish(self, run_id: str, status: Status, reply: str) -> bool:
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            now = self.clock()
-            row = self.db.execute(
-                """UPDATE turns SET status=?,lease_until=NULL
-                WHERE request_id=? AND status='running' AND lease_until>?
-                RETURNING id,session_id""",
-                (status, run_id, now),
-            ).fetchone()
-            if row is None:
-                return False
-            self.db.execute("INSERT INTO messages VALUES(?,1,?)", (row["id"], reply))
-            self.db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, row["session_id"]))
-            return True
+        self.start_turn(request)
+        return SlidingWindowContextBuilder(self).build(request)

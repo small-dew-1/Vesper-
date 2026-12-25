@@ -2,13 +2,11 @@ import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from vesper.core.repository import StorageError
+
 from .paths import data_dir
 
 SCHEMA = 1
-
-
-class StorageError(Exception):
-    """A safe message to show in either client."""
 
 
 @contextmanager
