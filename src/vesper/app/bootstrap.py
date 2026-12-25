@@ -11,7 +11,6 @@ from vesper.agents.base import AgentError, AgentText, BaseAgent
 from vesper.agents.registry import AgentRegistry
 from vesper.context.manager import ContextManager
 from vesper.core.events import Request
-from vesper.core.messages import ContextSnapshot
 from vesper.core.repository import SessionRepository, StorageError
 from vesper.core.runtime import ConversationRuntime
 from vesper.providers.base import ProviderError
@@ -62,19 +61,10 @@ class VesperApp:
             if self.backends[name].provider is None:
                 raise AgentError("外部运行时尚未支持隔离子任务。")
             worker = self.connect(name, model, agent_name)
-            # Only pass the delegated instructions. Never copy the parent transcript.
-            prompt = definition.system_prompt
-            entries = (("user", instruction),)
-            if prompt:
-                entries = (("system", prompt), *entries)
-            request = Request(
-                child,
-                child,
-                name,
-                model,
-                instruction,
-                agent_name,
-                snapshot=ContextSnapshot(entries),
+            if worker.context is None:
+                raise AgentError("缺少子任务上下文。")
+            request = worker.context.prepare(
+                Request(child, child, name, model, instruction, agent_name), isolated=True
             )
             parts = []
             async with asyncio.timeout(60), aclosing(worker.agent.run(request)) as stream:

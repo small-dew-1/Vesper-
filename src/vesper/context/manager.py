@@ -23,8 +23,11 @@ class ContextManager:
         )
         self.system_prompt = system_prompt
 
-    def prepare(self, request: Request) -> Request:
-        messages = self.builder.build(request)
+    def prepare(self, request: Request, *, isolated: bool = False) -> Request:
+        # A delegated task gets its own system prompt and instruction, never the root history.
+        messages = (
+            [{"role": "user", "content": request.text}] if isolated else self.builder.build(request)
+        )
         if self.system_prompt:
             messages.insert(0, {"role": "system", "content": self.system_prompt})
         snapshot = ContextSnapshot(tuple((m["role"], m["content"]) for m in messages))

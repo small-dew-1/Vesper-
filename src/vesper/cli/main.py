@@ -88,6 +88,33 @@ async def reply(chat: ConversationRuntime, request: Request) -> bool:
     return False
 
 
+def select_model(
+    app: VesperApp, sid: str, current: tuple[str, str], agent: str, words: list[str]
+) -> ConversationRuntime | None:
+    name, model = current
+    if len(words) == 1:
+        print(
+            f"当前 {name} / {visible(model)}。/model <后端> [模型名]，可用后端：{', '.join(app.backends)}"
+        )
+        return None
+    if len(words) > 3 or words[1] not in app.backends:
+        raise ProviderError("用法：/model <后端> [模型名]，输入 /model 查看后端。")
+    target = words[1]
+    if target != name:
+        answer = input(f"后续输入和最多 10 轮成功历史将交给 {target}，输入 yes 确认：")
+        if answer.strip().lower() != "yes":
+            print("已取消切换。")
+            return None
+    return app.switch_model(
+        sid,
+        current,
+        target,
+        words[2] if len(words) == 3 else None,
+        confirmed=True,
+        agent_name=agent,
+    )
+
+
 async def run(args: argparse.Namespace, app: VesperApp) -> int:
     store = app.sessions
     if args.command == "sessions":
@@ -108,8 +135,9 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
         sid, name = uuid4().hex, args.provider
         model = app.backends[name].select_model(args.model)
 
+    agent = args.agent
     try:
-        chat = app.connect(name, model, args.agent)
+        chat = app.connect(name, model, agent)
     except ProviderError as exc:
         if args.command == "resume":
             print(f"只读模式 · {exc}", file=sys.stderr)
@@ -137,12 +165,12 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
         words = text.split()
         if words[0] == "/agent":
             if len(words) != 2:
-                print(f"当前 {args.agent}。/agent <名称>，可用：{', '.join(app.agents.names())}")
+                print(f"当前 {agent}。/agent <名称>，可用：{', '.join(app.agents.names())}")
                 continue
             try:
                 chat = app.connect(name, model, words[1])
-                args.agent = words[1]
-                print(f"当前 Agent：{visible(args.agent)}")
+                agent = words[1]
+                print(f"当前 Agent：{visible(agent)}")
             except ProviderError as exc:
                 print(str(exc), file=sys.stderr)
             continue
@@ -156,39 +184,17 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
                 print(str(exc), file=sys.stderr)
             continue
         if words[0] == "/model":
-            if len(words) == 1:
-                print(
-                    f"当前 {name} / {visible(model)}。/model <后端> [模型名]，可用后端：{', '.join(app.backends)}"
-                )
-                continue
-            if len(words) > 3 or words[1] not in app.backends:
-                print("用法：/model <后端> [模型名]，输入 /model 查看后端。", file=sys.stderr)
-                continue
-            target = words[1]
-            if target != name:
-                try:
-                    answer = input(
-                        f"下一轮将把当前输入和最多 10 轮成功历史交给 {target}，输入 yes 确认："
-                    )
-                except EOFError:
-                    return code
-                if answer.strip().lower() != "yes":
-                    print("已取消切换。")
-                    continue
             try:
-                switched = app.switch_model(
-                    sid,
-                    (name, model),
-                    target,
-                    words[2] if len(words) == 3 else None,
-                    confirmed=True,
-                    agent_name=args.agent,
-                )
+                switched = select_model(app, sid, (name, model), agent, words)
+            except EOFError:
+                return code
             except (ProviderError, StorageError) as exc:
                 print(str(exc), file=sys.stderr)
                 continue
+            if switched is None or switched.target is None:
+                continue
             chat = switched
-            name, model = chat.target
+            name, model = switched.target
             print(f"已切换到 {name} / {visible(model)}，继续当前会话。")
             continue
         if chat is None:

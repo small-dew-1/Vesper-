@@ -45,6 +45,9 @@ class ToolCallingAgent(BaseAgent):
         seen = {result.call.call_id for batch in rounds for result in batch.results}
         try:
             schemas = self.executor.schemas()
+            allowed = {schema["name"] for schema in schemas}
+            if any(result.call.name not in allowed for batch in rounds for result in batch.results):
+                raise AgentError("检查点包含当前未授权的工具，无法恢复。")
             for step in range(len(rounds) + 1, self.max_steps + 1):
                 model_input = ModelRequest(
                     request.model, request.snapshot.messages(), schemas, tuple(rounds)
