@@ -57,7 +57,7 @@ def test_send_stop_and_send_again(window):
     until(
         lambda: (
             w.chat.rows.count() >= 5
-            and w.chat.rows.itemAt(3).widget().body.text().startswith("收到")
+            and w.chat.rows.itemAt(3).widget().body.toPlainText().startswith("收到")
         )
     )
     w.composer.send.click()
@@ -75,8 +75,64 @@ def test_send_stop_and_send_again(window):
 def test_close_during_generation(window):
     window.edit.setPlainText("long" * 50)
     window.submit()
-    until(lambda: window.chat.rows.itemAt(1).widget().body.text().startswith("收到"))
+    until(lambda: window.chat.rows.itemAt(1).widget().body.toPlainText().startswith("收到"))
     window.close()
     until(lambda: not window.jobs and not window.isVisible())
     with open_app() as app:
         assert app.sessions.history(window.sid)[0].status == "cancelled"
+
+
+def test_cross_client_and_lease(window):
+    import subprocess
+    import sys
+
+    def cli(*args, text):
+        return subprocess.run(
+            [sys.executable, "-m", "vesper", *args],
+            check=False,
+            input=text + "\n/exit\n",
+            capture_output=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+
+    sid = cli("chat", text="来自终端").stdout.split()[1]
+    w = window
+    w.refresh()
+    until(lambda: not w.jobs)
+    w.sidebar.list.setCurrentRow(0)
+    until(lambda: not w.jobs)
+    assert w.sid == sid and w.history[0].text == "来自终端"
+    w.edit.setPlainText("很长" * 350)
+    w.submit()
+    until(lambda: w.answer.body.toPlainText().startswith("收到"))
+    busy = cli("resume", sid, text="并发")
+    assert busy.returncode == 1 and "正在回复" in busy.stderr
+    w.send_or_stop()
+    until(lambda: not w.jobs)
+    w.edit.setPlainText("来自桌面")
+    w.submit()
+    until(lambda: not w.jobs)
+    assert "来自桌面" in cli("resume", sid, text="回到终端").stdout
+    w.refresh()
+    until(lambda: not w.jobs)
+    assert w.history[-1].text == "回到终端"
+
+
+def test_change_session_during_stream(window):
+    w = window
+    sid = w.sid
+    w.edit.setPlainText("first" * 15)
+    w.submit()
+    until(lambda: bool(w.sessions))
+    w.new_session()
+    until(lambda: not w.loading)
+    w.edit.setPlainText("临时草稿")
+    w.submit()
+    until(lambda: not w.jobs)
+    assert len(w.history) == 1 and w.history[0].reply == "收到：临时草稿"
+    w.select(sid)
+    until(lambda: not w.jobs)
+    assert w.history[0].reply == "收到：" + "first" * 15
+    w.sidebar.search.setText("first")
+    assert sum(not w.sidebar.list.item(i).isHidden() for i in range(2)) == 1

@@ -74,6 +74,15 @@ def label(text="", kind=""):
 
 
 STYLE = """
+QFrame#rail { background:#f6f6fc; border-right:1px solid #ecebf4; }
+QFrame#header { border-bottom:1px solid #efedf5; }
+QLabel#brand { font-family:"Segoe UI"; font-size:23px; font-weight:700; color:#302a50; }
+QLineEdit, QComboBox { border:1px solid #e3e2ee; background:#fff; padding:8px; border-radius:9px; }
+QLineEdit:focus, QComboBox:focus { border-color:#a99aed; }
+QListWidget { background:transparent; border:none; outline:none; }
+QListWidget::item { color:#555269; padding:10px 6px; border-radius:8px; }
+QListWidget::item:hover { background:#eeedf6; }
+QListWidget::item:selected { background:#e8e4fc; color:#4d3eac; }
 QWidget { color:#28263f; font-size:14px; }
 QMainWindow, QDialog, QWidget#base, QMenu { background:#fff; }
 QLabel, QScrollArea, QScrollArea > QWidget > QWidget { background:transparent; border:0; }
@@ -98,9 +107,9 @@ QPushButton#small { padding:3px; border-radius:6px; }
 QWidget#composer { background:white; border:1px solid #dcd9eb; border-radius:20px; }
 QWidget#composer[active="true"] { border:1px solid #aa9ee9; }
 QPlainTextEdit { border:0; background:transparent; font-size:15px; selection-background-color:#8174d9; }
-QLabel#user, QLabel#answer { padding:12px 16px; border-radius:15px; font-size:15px; }
-QLabel#user { background:#ece8ff; color:#392d70; border-top-right-radius:4px; }
-QLabel#answer { background:#f5f5fa; border-top-left-radius:4px; }
+QTextEdit#user, QTextEdit#answer { padding:12px 16px; border-radius:15px; font-size:15px; }
+QTextEdit#user { background:#ece8ff; color:#392d70; border-top-right-radius:4px; }
+QTextEdit#answer { background:#f5f5fa; border-top-left-radius:4px; }
 QScrollBar:vertical { width:7px; background:transparent; }
 QScrollBar::handle:vertical { background:#d6d4e3; border-radius:3px; min-height:28px; }
 QScrollBar::sub-line:vertical, QScrollBar::add-line:vertical { height:0; }

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedLayout,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -53,7 +54,9 @@ class Composer(QFrame):
         self.edit.setFixedHeight(54)
         self.edit.installEventFilter(self)
         self.edit.document().documentLayout().documentSizeChanged.connect(
-            lambda size: self.edit.setFixedHeight(max(54, min(150, int(size.height()) + 6)))
+            lambda size: self.edit.setFixedHeight(
+                max(54, min(150, int(size.height() * self.edit.fontMetrics().lineSpacing()) + 12))
+            )
         )
         form.addWidget(self.edit)
         self.actions = QHBoxLayout()
@@ -73,6 +76,36 @@ class Composer(QFrame):
         return super().eventFilter(obj, event)
 
 
+class MessageText(QTextEdit):
+    """Measure wrapped plain text at the actual viewport width, including long URLs."""
+
+    def __init__(self, user, text):
+        super().__init__()
+        self.setObjectName("user" if user else "answer")
+        self.setReadOnly(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.document().setDocumentMargin(0)
+        self.limit = 350
+        self.update_text(text)
+
+    def update_text(self, text):
+        self.setPlainText(text)
+        self.fit(self.limit)
+
+    def fit(self, width):
+        self.limit = width
+        doc = self.document()
+        doc.setTextWidth(width - 34)
+        self.setFixedWidth(min(width, int(doc.idealWidth()) + 35))
+        doc.setTextWidth(self.width() - 32)
+        self.setFixedHeight(int(doc.size().height()) + 27)
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
 class Bubble(QWidget):
     def __init__(self, user, text):
         super().__init__()
@@ -88,10 +121,7 @@ class Bubble(QWidget):
             avatar.setPixmap(icon("logo", size=30).pixmap(30, 30))
             layout.addWidget(avatar, 0, Qt.AlignTop)
         box = QVBoxLayout()
-        self.body = label(text, "user" if user else "answer")
-        self.body.setWordWrap(True)
-        self.body.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-        self.body.setMinimumWidth(42)
+        self.body = MessageText(user, text)
         box.addWidget(self.body, 0, Qt.AlignRight if user else Qt.AlignLeft)
         foot = QHBoxLayout()
         self.status = label("", "muted")
@@ -110,12 +140,17 @@ class Bubble(QWidget):
             layout.addStretch()
 
     def copy_text(self):
-        QGuiApplication.clipboard().setText(self.body.text())
-        self.status.setText("已复制")
-        QTimer.singleShot(1300, self, self.status.clear)
+        QGuiApplication.clipboard().setText(self.body.toPlainText())
+        self.copy.setText("✓")
+        self.copy.setIcon(icon("copy", size=1))
+        QTimer.singleShot(1300, self, self.restore_icon)
+
+    def restore_icon(self):
+        self.copy.setText("")
+        self.copy.setIcon(icon("copy"))
 
     def resizeEvent(self, event):
-        self.body.setMaximumWidth(max(80, int(event.size().width() * 0.82)))
+        self.body.fit(max(80, int(event.size().width() * 0.82)))
         super().resizeEvent(event)
 
 

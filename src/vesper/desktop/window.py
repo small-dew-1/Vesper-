@@ -1,15 +1,34 @@
 import sys
+from dataclasses import dataclass
 from functools import partial
 from uuid import uuid4
 
-from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QMainWindow, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent
+from PySide6.QtGui import QFont, QShortcut
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QMainWindow,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
-from vesper.core.events import Finished, Request, TextDelta
+from vesper.core.events import Finished, Request, Started, TextDelta
 
-from .chat import STATUS, Composer, Conversation
-from .jobs import Job, converse
-from .style import STYLE, icon, label
+from .chat import Composer, Conversation
+from .jobs import Job, converse, read_page
+from .sidebar import Sidebar
+from .style import STYLE, button, icon, label
+
+
+@dataclass
+class Running:
+    request: Request
+    job: Job
+    reply: str = ""
+    detail: str = ""
 
 
 class MainWindow(QMainWindow):
@@ -25,13 +44,28 @@ class MainWindow(QMainWindow):
         self.agent = "chat"
         self.jobs = set()
         self.closing = False
-        self.active = None
+        self.runs: dict[str, Running] = {}
+        self.drafts = {}
+        self.agents = {}
+        self.loading = False
+        self.readonly = ""
+        self.revision = 0
+        self.history = []
+        self.answer = None
+        self.sessions = []
         base = QWidget()
         base.setObjectName("base")
         self.setCentralWidget(base)
         self.layout_row = QHBoxLayout(base)
         self.layout_row.setContentsMargins(0, 0, 0, 0)
         self.layout_row.setSpacing(0)
+        self.sidebar = Sidebar()
+        self.layout_row.addWidget(self.sidebar)
+        self.sidebar.new.clicked.connect(self.new_session)
+        self.sidebar.selected.connect(self.select)
+        self.sidebar.reload.clicked.connect(self.refresh)
+        QShortcut("Ctrl+N", self, self.new_session)
+        QShortcut("Ctrl+K", self, self.focus_search)
         main = QVBoxLayout()
         main.setSpacing(0)
         self.layout_row.addLayout(main, 1)
@@ -39,11 +73,14 @@ class MainWindow(QMainWindow):
         header.setObjectName("header")
         self.top = QHBoxLayout(header)
         self.top.setContentsMargins(22, 14, 24, 14)
+        toggle = button(glyph="panel", tip="展开或收起侧栏")
+        toggle.clicked.connect(lambda: self.sidebar.setVisible(not self.sidebar.isVisible()))
+        self.top.addWidget(toggle)
         self.title = label("新对话", "title")
+        self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.top.addWidget(self.title, 1)
         main.addWidget(header)
         body = QWidget()
-        from PySide6.QtWidgets import QSizePolicy
 
         body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         body.setMaximumWidth(870)
@@ -69,6 +106,7 @@ class MainWindow(QMainWindow):
         main.addLayout(center, 1)
         self.controls()
         self.edit.setFocus()
+        self.refresh()
 
     def work(self, op, done, progress=None):
         def finish(result, error):
@@ -84,55 +122,152 @@ class MainWindow(QMainWindow):
         job.start()
         return job
 
+    def focus_search(self):
+        self.sidebar.show()
+        self.sidebar.search.setFocus()
+        self.sidebar.search.selectAll()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (
+            event.type() == QEvent.ActivationChange
+            and self.isActiveWindow()
+            and hasattr(self, "edit")
+            and not self.closing
+        ):
+            self.refresh()
+
+    def new_session(self):
+        self.sidebar.search.clear()
+        self.select(uuid4().hex)
+
+    def select(self, sid):
+        if sid == self.sid:
+            return
+        self.drafts[self.sid] = self.edit.toPlainText()
+        self.agents[self.sid] = self.agent
+        self.sid = sid
+        self.agent = self.agents.get(sid, "chat")
+        self.target = ("fake", "echo")
+        self.readonly = ""
+        self.title.setText("新对话")
+        self.history = []
+        self.answer = None
+        self.chat.show_history([])
+        self.notice.hide()
+        self.edit.setPlainText(self.drafts.pop(sid, ""))
+        self.edit.setFocus()
+        self.loading = True
+        self.refresh()
+
+    def refresh(self):
+        # A slow history read must not replace a newer selection or live stream.
+        self.revision += 1
+        revision = self.revision
+        self.controls()
+
+        def apply(page, error):
+            if revision != self.revision:
+                return
+            self.loading = False
+            if error:
+                self.readonly = error
+                self.warn(error)
+                self.controls()
+                return
+            self.sessions = page.sessions
+            self.sidebar.populate(page.sessions, self.sid, set(self.runs))
+            selected = next((s for s in page.sessions if s.id == self.sid), None)
+            if selected:
+                self.target = (selected.provider, selected.model)
+                self.title.setText(" ".join(selected.title.split()))
+            self.readonly = page.readonly
+            live = self.runs.get(self.sid)
+            if live:
+                if self.answer is None:
+                    self.history = [row for row in page.history if row.status != "running"]
+                    self.chat.show_history(self.history)
+                    self.show_run(live)
+            elif page.history != self.history or self.answer is not None:
+                self.history = page.history
+                self.chat.show_history(self.history)
+                self.answer = None
+            if self.readonly:
+                self.warn("只读模式 · " + self.readonly)
+            self.controls()
+
+        self.work(partial(read_page, self.sid), apply)
+
     def controls(self):
-        busy = self.active is not None
+        busy = self.sid in self.runs
         send = self.composer.send
-        send.setEnabled(busy or bool(self.edit.toPlainText().strip()))
+        send.setEnabled(
+            busy
+            or (not self.loading and not self.readonly and bool(self.edit.toPlainText().strip()))
+        )
         send.setIcon(icon("stop" if busy else "send", "white"))
         text = "停止生成" if busy else "发送消息"
         send.setAccessibleName(text)
         send.setToolTip(text)
 
     def send_or_stop(self):
-        if self.active:
-            self.active.cancel()
+        if self.sid in self.runs:
+            self.runs[self.sid].job.cancel()
         else:
             self.submit()
 
+    def show_run(self, run):
+        self.chat.follow = True
+        self.chat.append(run.request.text, True)
+        self.answer = self.chat.append(run.reply or "…")
+        self.answer.copy.hide()
+        self.answer.status.setText(run.detail or "正在回复…")
+
     def submit(self):
         text = self.edit.toPlainText().strip()
-        if not text or self.active:
+        if not text or self.sid in self.runs or self.loading or self.readonly:
             return
-        self.notice.hide()
-        request = Request(self.sid, uuid4().hex, *self.target, text, self.agent)
         self.edit.clear()
+        self.start(Request(self.sid, uuid4().hex, *self.target, text, self.agent))
+
+    def start(self, request):
+        sid = request.session_id
+        self.notice.hide()
         self.edit.setFocus()
-        self.chat.follow = True
-        self.chat.append(text, True)
-        answer = self.chat.append("…")
-        answer.copy.hide()
-        parts = []
 
         def progress(event):
-            if isinstance(event, TextDelta):
-                parts.append(event.text)
-                answer.body.setText("".join(parts))
-            elif isinstance(event, Finished):
-                answer.status.setText(STATUS.get(event.status, ""))
-                if event.detail and event.status != "cancelled":
-                    self.warn(event.detail)
+            # Bind to this particular request, even if the user changes chats.
+            if self.runs.get(sid) is not run:
+                return
+            if isinstance(event, Started):
+                self.refresh()
+            elif isinstance(event, TextDelta):
+                run.reply += event.text
+                if self.sid == sid and self.answer:
+                    self.answer.body.update_text(run.reply)
+            elif (
+                isinstance(event, Finished)
+                and event.detail
+                and event.status != "cancelled"
+                and sid == self.sid
+            ):
+                self.warn(event.detail)
 
         def done(_, error):
-            if self.active.stopping.is_set():
-                answer.status.setText("已停止")
-            self.active = None
+            self.runs.pop(sid, None)
             if error:
-                self.warn(error)
-                answer.status.setText("未发送")
-            answer.copy.setVisible(bool(parts))
-            self.controls()
+                if sid == self.sid:
+                    self.warn(error)
+                    if not self.edit.toPlainText():
+                        self.edit.setPlainText(request.text)
+                else:
+                    self.drafts.setdefault(sid, request.text)
+            self.refresh()
 
-        self.active = self.work(partial(converse, request), done, progress)
+        job = self.work(partial(converse, request), done, progress)
+        run = Running(request, job)
+        self.runs[sid] = run
+        self.show_run(run)
         self.controls()
 
     def warn(self, text):

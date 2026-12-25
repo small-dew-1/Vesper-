@@ -5,13 +5,14 @@ import logging
 import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
+from dataclasses import dataclass
 from threading import Event
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from vesper.app.bootstrap import open_app
 from vesper.core.events import Request
-from vesper.core.repository import StorageError
+from vesper.core.repository import Session, StorageError, Transcript
 from vesper.providers.base import ProviderError
 
 Publish = Callable[[object], None]
@@ -76,6 +77,26 @@ class Job(QThread):
             self.error = "操作失败，请检查连接后重试。"
         finally:
             self.task = None
+
+
+@dataclass
+class Page:
+    sessions: list[Session]
+    history: list[Transcript]
+    readonly: str = ""
+
+
+async def read_page(sid: str, publish: Publish) -> Page:
+    with open_app() as app:
+        sessions = app.sessions.list_sessions()
+        page = Page(sessions, app.sessions.history(sid))
+        selected = next((s for s in sessions if s.id == sid), None)
+        if selected:
+            try:
+                app.connect(selected.provider, selected.model)
+            except ProviderError as exc:
+                page.readonly = str(exc)
+        return page
 
 
 async def converse(request: Request, publish: Publish):
