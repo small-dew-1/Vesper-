@@ -5,10 +5,10 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import dataclass, replace
 
-from vesper.agents.base import AgentError, BaseAgent
+from vesper.agents.base import AgentError, AgentText, BaseAgent
 from vesper.context.manager import ContextManager
 
-from .events import Event, Finished, Request, Started, TextDelta
+from .events import CheckpointSaved, Event, Finished, Progress, Request, Started, TextDelta
 from .repository import SessionRepository, StorageError
 
 logger = logging.getLogger(__name__)
@@ -49,15 +49,27 @@ class ConversationRuntime:
             if run.task:
                 run.task.cancel()
 
-    async def _produce(self, request: Request, queue: asyncio.Queue[str | Finished]) -> None:
+    async def _produce(
+        self, request: Request, queue: asyncio.Queue[str | Progress | Finished]
+    ) -> None:
         try:
             if self.context is not None:
                 request = self.context.prepare(request)
             async with aclosing(self.agent.run(request)) as stream:
                 async for fragment in stream:
-                    await queue.put(fragment.text)
+                    if isinstance(fragment, AgentText):
+                        await queue.put(fragment.text)
+                    else:
+                        journal = self.sessions.journal
+                        if journal is None:
+                            raise AgentError("当前存储不支持工具执行记录。")
+                        # Persist before advancing the generator to the next effect.
+                        journal.record(request.request_id, fragment)
+                        if isinstance(fragment, CheckpointSaved):
+                            fragment = replace(fragment, payload=None)
+                        await queue.put(fragment)
             outcome = Finished("completed")
-        except AgentError as exc:
+        except (AgentError, StorageError) as exc:
             outcome = Finished("failed", str(exc))
         except Exception as exc:  # noqa: BLE001 - agent errors can contain credentials
             logger.warning("agent_error=%s", type(exc).__name__)
@@ -75,7 +87,7 @@ class ConversationRuntime:
         self.sessions.start_turn(request)
         key = request.request_id
         run = self._active[key] = _Run()
-        queue: asyncio.Queue[str | Finished] = asyncio.Queue(maxsize=64)
+        queue: asyncio.Queue[str | Progress | Finished] = asyncio.Queue(maxsize=64)
         parts: list[str] = []
         result = Finished("cancelled", "已停止生成。")
         started = time.monotonic()
@@ -103,8 +115,11 @@ class ConversationRuntime:
                 if isinstance(item, Finished):
                     result = item
                     break
-                parts.append(item)
-                yield TextDelta(item)
+                if isinstance(item, str):
+                    parts.append(item)
+                    yield TextDelta(item)
+                else:
+                    yield item
         finally:
             self._active.pop(key, None)
             if run.task:

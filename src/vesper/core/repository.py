@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Protocol
 
-from .events import Request, Status
+from .events import Progress, Request, Status
 from .messages import Message
 
 
@@ -34,8 +34,17 @@ class HistoryReader(Protocol):
         ...
 
 
+class RunJournal(Protocol):
+    def record(self, run_id: str, event: Progress) -> None: ...
+    def latest(self, session_id: str) -> Request: ...
+    def begin_child(self, parent: str, child: str, agent: str) -> tuple[str, str]: ...
+    def finish_child(self, parent: str, child: str, status: str) -> None: ...
+
+
 class SessionRepository(ABC):
     """One turn reserves its session until finish or lease expiry."""
+
+    journal: RunJournal | None = None
 
     def switch_model(
         self, session_id: str, expected: tuple[str, str], target: tuple[str, str]

@@ -7,6 +7,7 @@ from vesper.core.messages import Message
 from vesper.core.repository import Session, SessionRepository, StorageError, Transcript
 
 from .db import ensure_journal, has_journal
+from .journal import SQLiteRunJournal
 
 LEASE_SECONDS = 60
 
@@ -17,6 +18,7 @@ class SQLiteSessionRepository(SessionRepository):
     def __init__(self, db: sqlite3.Connection, clock: Callable[[], float] = time.time):
         self.db = db
         self.clock = clock
+        self.journal = SQLiteRunJournal(db, clock)
 
     def get(self, session_id: str) -> Session:
         row = self.db.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
@@ -63,6 +65,12 @@ class SQLiteSessionRepository(SessionRepository):
         ]
 
     def _require_idle(self, sid: str, now: float) -> None:
+        if has_journal(self.db):
+            self.db.execute(
+                """UPDATE runs SET child_status='interrupted' WHERE child_status='running'
+                AND turn_request IN (SELECT request_id FROM turns WHERE session_id=? AND lease_until<=?)""",
+                (sid, now),
+            )
         self.db.execute(
             """UPDATE turns SET status='interrupted',lease_until=NULL
                           WHERE session_id=? AND lease_until<=?""",
@@ -122,6 +130,18 @@ class SQLiteSessionRepository(SessionRepository):
             if (session.provider, session.model) != (request.provider, request.model):
                 raise StorageError("模型与当前会话不一致，请重新加载会话。")
             self._require_idle(sid, now)
+            if request.resume_from:
+                # Revalidate inside the write transaction to defeat stale or edited resumes.
+                saved = self.journal.latest(sid)
+                if (saved.resume_from, saved.text, saved.agent, saved.resume_payload) != (
+                    request.resume_from,
+                    request.text,
+                    request.agent,
+                    request.resume_payload,
+                ):
+                    raise StorageError("检查点已经变化。")
+            elif request.resume_payload is not None:
+                raise StorageError("无效的检查点。")
             turn = db.execute(
                 """INSERT INTO turns(request_id,session_id,status,created_at,lease_until)
                               VALUES(?,?,'running',?,?)""",
@@ -143,6 +163,11 @@ class SQLiteSessionRepository(SessionRepository):
                         request.resume_from,
                     ),
                 )
+                if request.resume_from:
+                    db.execute(
+                        "INSERT INTO run_steps VALUES(?,0,'checkpoint',?)",
+                        (request.request_id, request.resume_payload),
+                    )
             db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, sid))
 
     def renew(self, run_id: str) -> bool:
@@ -168,6 +193,12 @@ class SQLiteSessionRepository(SessionRepository):
             ).fetchone()
             if row is None:
                 return False
+            if has_journal(self.db):
+                self.db.execute(
+                    """UPDATE runs SET child_status='interrupted'
+                    WHERE turn_request=? AND child_status='running'""",
+                    (run_id,),
+                )
             self.db.execute("INSERT INTO messages VALUES(?,1,?)", (row["id"], reply))
             self.db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, row["session_id"]))
             return True

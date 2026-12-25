@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 
-from vesper.core.events import Request
+from vesper.core.events import Progress, Request
 
 
 class AgentError(Exception):
@@ -16,9 +16,12 @@ class AgentText:
     text: str
 
 
+AgentEvent = AgentText | Progress
+
+
 class BaseAgent(ABC):
     """An agent may use one model, multiple calls, or an external runtime."""
 
     @abstractmethod
-    def run(self, request: Request) -> AsyncGenerator[AgentText, None]:
+    def run(self, request: Request) -> AsyncGenerator[AgentEvent, None]:
         """Yield answer fragments and release upstream resources on close."""
