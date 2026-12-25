@@ -28,6 +28,8 @@ class BaseProvider(ABC):
                 if completed:
                     raise ProviderError("模型响应结束后仍收到数据。")
                 if isinstance(event, ModelCompleted):
+                    if event.calls:
+                        raise ProviderError("普通对话不能执行工具。")
                     completed = True
                 elif isinstance(event, ModelText):
                     yield event.text

@@ -6,12 +6,15 @@ from httpx_sse import SSEError, aconnect_sse
 
 from .base import BaseProvider, ProviderError
 from .errors import http_error
-from .schemas import ModelCompleted, ModelEvent, ModelRequest, ModelText
+from .schemas import ModelCapabilities, ModelCompleted, ModelEvent, ModelRequest, ModelText
+from .tool_protocol import ToolFragments, build_body
 
 ENDPOINT = "https://api.deepseek.com/chat/completions"
 
 
 class DeepSeekProvider(BaseProvider):
+    capabilities = ModelCapabilities(tool_calling=True)
+
     def __init__(self, key: str, *, transport: httpx.AsyncBaseTransport | None = None):
         self._key = key
         self._transport = transport
@@ -19,9 +22,11 @@ class DeepSeekProvider(BaseProvider):
     async def stream_events(self, request: ModelRequest) -> AsyncGenerator[ModelEvent, None]:
         # One client per turn keeps credentials and stream lifetime bound to this request.
         headers = {"Authorization": f"Bearer {self._key}"}
-        body = {"model": request.model, "messages": request.messages, "stream": True}
+        body = build_body(request)
         timeout = httpx.Timeout(90.0, connect=15.0)
         stopped = visible = False
+        fragments = ToolFragments()
+        calls = ()
         try:
             async with (
                 httpx.AsyncClient(transport=self._transport, timeout=timeout) as client,
@@ -31,24 +36,33 @@ class DeepSeekProvider(BaseProvider):
                     raise ProviderError(http_error(source.response.status_code))
                 async for event in source.aiter_sse():
                     if event.data == "[DONE]":
-                        if stopped and visible:
-                            yield ModelCompleted()
+                        if stopped and (visible or calls):
+                            yield ModelCompleted(calls)
                             return
                         break
                     chunk = json.loads(event.data)
                     choice = chunk["choices"][0]
-                    text = choice.get("delta", {}).get("content")
+                    delta = choice.get("delta", {})
+                    text = delta.get("content")
                     if stopped or (text is not None and not isinstance(text, str)):
                         raise ValueError("unexpected chunk")
+                    if delta.get("tool_calls"):
+                        if not request.tools:
+                            raise ProviderError("普通对话不能执行工具。")
+                        fragments.add(delta["tool_calls"])
                     if text:
                         visible |= bool(text.strip())
                         yield ModelText(text)
                     reason = choice.get("finish_reason")
                     if reason == "length":
                         raise ProviderError("回答已截断，请缩短输入或新开会话。")
-                    if reason is not None and reason != "stop":
+                    if reason == "tool_calls":
+                        calls = fragments.complete()
+                    elif reason == "stop" and fragments.parts:
+                        raise ProviderError("工具调用被截断。")
+                    elif reason is not None and reason != "stop":
                         raise ProviderError("模型未正常结束，请调整问题后再试。")
-                    stopped = reason == "stop"
+                    stopped = reason is not None
         except httpx.TimeoutException:
             raise ProviderError("连接超时，请检查网络后重试。") from None
         except (SSEError, ValueError, TypeError, KeyError, IndexError, AttributeError):
