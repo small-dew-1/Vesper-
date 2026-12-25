@@ -8,7 +8,9 @@ from pathlib import Path
 from uuid import uuid4
 
 from vesper.agents.base import AgentError, AgentText, BaseAgent
+from vesper.agents.codex import CodexAgent
 from vesper.agents.registry import AgentRegistry
+from vesper.codex.rpc import executable
 from vesper.context.manager import ContextManager
 from vesper.core.events import Request
 from vesper.core.repository import SessionRepository, StorageError
@@ -35,11 +37,18 @@ class Backend:
         return (model or "").strip()
 
 
-# A future external runtime can register its own build_agent without a text provider.
+def _codex(_sessions: SessionRepository, model: str) -> CodexAgent:
+    if not model.strip():
+        raise ProviderError("请指定 Codex 模型。")
+    executable()
+    return CodexAgent()
+
+
 BACKENDS = {
     name: Backend(spec.label, fixed_model=spec.fixed_model, provider=spec)
     for name, spec in PROVIDERS.items()
 }
+BACKENDS["codex"] = Backend("Codex · ChatGPT", _codex)
 
 
 @dataclass(frozen=True)
