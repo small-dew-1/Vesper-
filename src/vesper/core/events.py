@@ -11,6 +11,8 @@ class Request:
     provider: str
     model: str
     text: str
+    agent: str = "chat"
+    resume_from: str | None = None
 
 
 @dataclass(frozen=True)

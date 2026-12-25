@@ -37,6 +37,12 @@ class HistoryReader(Protocol):
 class SessionRepository(ABC):
     """One turn reserves its session until finish or lease expiry."""
 
+    def switch_model(
+        self, session_id: str, expected: tuple[str, str], target: tuple[str, str]
+    ) -> None:
+        """Change the current selection only if the caller still owns the displayed view."""
+        raise StorageError("当前存储不支持切换模型。")
+
     @abstractmethod
     def get(self, session_id: str) -> Session: ...
 

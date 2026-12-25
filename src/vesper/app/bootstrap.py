@@ -46,6 +46,25 @@ class VesperApp:
     sessions: SessionRepository
     backends: Mapping[str, Backend]
 
+    def switch_model(
+        self,
+        session_id: str,
+        current: tuple[str, str],
+        name: str,
+        model: str | None,
+        *,
+        confirmed: bool = False,
+    ) -> ConversationRuntime:
+        backend = self.backends.get(name)
+        if backend is None:
+            raise ProviderError("未知后端，请使用 /model 查看可用选项。")
+        if current[0] != name and not confirmed:
+            raise ProviderError("跨后端切换需要先确认发送历史的范围。")
+        selected = backend.select_model(model)
+        runtime = self.connect(name, selected)
+        self.sessions.switch_model(session_id, current, (name, selected))
+        return runtime
+
     def connect(self, name: str, model: str) -> ConversationRuntime:
         backend = self.backends.get(name)
         if backend is None:

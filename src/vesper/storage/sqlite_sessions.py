@@ -6,6 +6,8 @@ from vesper.core.events import Request, Status
 from vesper.core.messages import Message
 from vesper.core.repository import Session, SessionRepository, StorageError, Transcript
 
+from .db import ensure_journal, has_journal
+
 LEASE_SECONDS = 60
 
 
@@ -60,6 +62,45 @@ class SQLiteSessionRepository(SessionRepository):
             Message(role="user" if pos == 0 else "assistant", content=text) for pos, text in rows
         ]
 
+    def _require_idle(self, sid: str, now: float) -> None:
+        self.db.execute(
+            """UPDATE turns SET status='interrupted',lease_until=NULL
+                          WHERE session_id=? AND lease_until<=?""",
+            (sid, now),
+        )
+        if self.db.execute(
+            "SELECT 1 FROM turns WHERE session_id=? AND status='running'", (sid,)
+        ).fetchone():
+            raise StorageError("该会话正在回复，请稍后重试。")
+
+    def switch_model(
+        self, session_id: str, expected: tuple[str, str], target: tuple[str, str]
+    ) -> None:
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            current = self.db.execute(
+                "SELECT provider,model FROM sessions WHERE id=?", (session_id,)
+            ).fetchone()
+            if current is None:
+                # A fresh CLI session is only persisted on its first nonempty input.
+                return
+            if tuple(current) != expected:
+                raise StorageError("会话模型已变化，请重新加载会话。")
+            now = self.clock()
+            self._require_idle(session_id, now)
+            ensure_journal(self.db)
+            # Older clients may have added turns since the last switch.
+            self.db.execute(
+                """INSERT INTO runs(id,turn_request,provider,model,agent)
+                SELECT request_id,request_id,?,?,'chat' FROM turns WHERE session_id=?
+                AND NOT EXISTS(SELECT 1 FROM runs WHERE runs.id=turns.request_id)""",
+                (*expected, session_id),
+            )
+            self.db.execute(
+                "UPDATE sessions SET provider=?,model=?,updated_at=? WHERE id=?",
+                (*target, now, session_id),
+            )
+
     def start_turn(self, request: Request) -> None:
         if not request.text.strip():
             raise StorageError("请输入非空消息。")
@@ -79,22 +120,29 @@ class SQLiteSessionRepository(SessionRepository):
             )
             session = self.get(sid)
             if (session.provider, session.model) != (request.provider, request.model):
-                raise StorageError("模型与原会话不一致，请另开会话。")
-            db.execute(
-                """UPDATE turns SET status='interrupted',lease_until=NULL
-                          WHERE session_id=? AND lease_until<=?""",
-                (sid, now),
-            )
-            if db.execute(
-                "SELECT 1 FROM turns WHERE session_id=? AND status='running'", (sid,)
-            ).fetchone():
-                raise StorageError("该会话正在回复，请稍后重试。")
+                raise StorageError("模型与当前会话不一致，请重新加载会话。")
+            self._require_idle(sid, now)
             turn = db.execute(
                 """INSERT INTO turns(request_id,session_id,status,created_at,lease_until)
                               VALUES(?,?,'running',?,?)""",
                 (request.request_id, sid, now, now + LEASE_SECONDS),
             )
             db.execute("INSERT INTO messages VALUES(?,0,?)", (turn.lastrowid, request.text))
+            if request.agent != "chat":
+                ensure_journal(db)
+            if has_journal(db):
+                db.execute(
+                    """INSERT INTO runs(id,turn_request,provider,model,agent,resumed_from)
+                    VALUES(?,?,?,?,?,?)""",
+                    (
+                        request.request_id,
+                        request.request_id,
+                        request.provider,
+                        request.model,
+                        request.agent,
+                        request.resume_from,
+                    ),
+                )
             db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, sid))
 
     def renew(self, run_id: str) -> bool:

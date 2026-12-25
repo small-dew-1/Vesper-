@@ -103,7 +103,7 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
         backend = app.backends[name]
         label = backend.label if backend.fixed_model else f"{backend.label} · {visible(model)}"
         print(f"新会话 {sid}  ·  {label}")
-    print("输入 /exit 退出，生成中按 Ctrl+C 停止。")
+    print("输入 /model 查看或切换模型，/exit 退出，生成中按 Ctrl+C 停止。")
     code = 0
     while True:
         try:
@@ -114,6 +114,42 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
         if text == "/exit":
             return code
         if not text:
+            continue
+        words = text.split()
+        if words[0] == "/model":
+            if len(words) == 1:
+                print(
+                    f"当前 {name} / {visible(model)}。/model <后端> [模型名]，可用后端：{', '.join(app.backends)}"
+                )
+                continue
+            if len(words) > 3 or words[1] not in app.backends:
+                print("用法：/model <后端> [模型名]，输入 /model 查看后端。", file=sys.stderr)
+                continue
+            target = words[1]
+            if target != name:
+                try:
+                    answer = input(
+                        f"下一轮将把当前输入和最多 10 轮成功历史交给 {target}，输入 yes 确认："
+                    )
+                except EOFError:
+                    return code
+                if answer.strip().lower() != "yes":
+                    print("已取消切换。")
+                    continue
+            try:
+                switched = app.switch_model(
+                    sid,
+                    (name, model),
+                    target,
+                    words[2] if len(words) == 3 else None,
+                    confirmed=True,
+                )
+            except (ProviderError, StorageError) as exc:
+                print(str(exc), file=sys.stderr)
+                continue
+            chat = switched
+            name, model = chat.target
+            print(f"已切换到 {name} / {visible(model)}，继续当前会话。")
             continue
         req = Request(sid, uuid4().hex, name, model, text)
         code = 0 if await reply(chat, req) else 1
