@@ -2,7 +2,7 @@
 
 > 天色渐晚，我们接着上次聊。
 
-Vesper 是一个以本地数据为基础的个人智能体。v0.1 提供终端对话、DeepSeek 流式回复和可恢复的本地会话。桌面端、Codex、跨会话长期记忆与工具执行在[后续计划](docs/ROADMAP.md)中。
+Vesper 是一个以本地数据为基础的个人智能体。v0.1 提供终端对话、DeepSeek 流式回复和可恢复的本地会话。桌面端、Codex、跨会话长期记忆与工具执行尚在规划中。
 
 ## 在 Windows 上运行
 
@@ -52,7 +52,7 @@ uv run ruff format --check src tests
 uv build --wheel
 ```
 
-离线测试使用临时数据目录和模拟 HTTP 响应。Windows 测试还会启动独立隐藏控制台检查 Ctrl+C。真实账号验证见 [v0.1 清单](docs/v0.1.md)。
+离线测试使用临时数据目录和模拟 HTTP 响应。Windows 测试还会启动独立隐藏控制台检查 Ctrl+C。真实账号可用无隐私的测试消息验证流式回复、中断和重启续聊。
 
 | 模块 | 维护边界 |
 | --- | --- |
@@ -63,4 +63,4 @@ uv build --wheel
 
 新增模型时实现 Provider.stream 并在 config.py 注册。CLI 的供应商选项在 cli/main.py。新增客户端复用 Conversation.send 和 cancel。升级表结构时添加新迁移，保留 tests/fixtures/v0_1.sql 兼容性测试。
 
-[版本记录](CHANGELOG.md) · [开发路线](docs/ROADMAP.md) · [v0.1 验收](docs/v0.1.md)
+[版本记录](CHANGELOG.md)

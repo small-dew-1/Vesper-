@@ -1,3 +1,6 @@
+# Local design notes
+/docs/
+
 # Python and packaging
 .venv/
 __pycache__/
