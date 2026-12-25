@@ -14,6 +14,9 @@ dependencies = [
     "platformdirs>=4,<5",
 ]
 
+[project.optional-dependencies]
+desktop = ["PySide6-Essentials>=6.7,<7"]
+
 [project.scripts]
 vesper = "vesper.cli.main:main"
 

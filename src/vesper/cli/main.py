@@ -34,6 +34,7 @@ def parser() -> argparse.ArgumentParser:
     )
     commands = app.add_subparsers(dest="command", required=True)
     connections.register(commands)
+    commands.add_parser("desktop", help="打开 PySide6 原生桌面端")
     chat = commands.add_parser("chat", help="开始新会话")
     chat.add_argument(
         "--provider", choices=tuple(BACKENDS), default="fake", help="默认使用本地回声测试"
@@ -241,6 +242,25 @@ def main() -> int:
             stream.reconfigure(encoding="utf-8")
     args = parser().parse_args()
     try:
+        if args.command == "desktop":
+            try:
+                from vesper.desktop.window import launch
+            except ImportError as exc:
+                if exc.name != "PySide6":
+                    if not (exc.name or "").startswith(("PySide6.", "shiboken6")):
+                        raise
+                    print(
+                        "Qt 组件加载失败。请尝试独立的 CPython 3.12 环境，参见 README。",
+                        file=sys.stderr,
+                    )
+                    return 1
+                print(
+                    "未安装桌面组件。请执行 uv sync --locked --extra desktop 或 "
+                    'pip install "vesper-personal-agent[desktop]"。',
+                    file=sys.stderr,
+                )
+                return 1
+            return launch()
         if args.command in ("doctor", "connect", "disconnect", "models"):
             asyncio.run(connections.command(args.command, getattr(args, "provider", None)))
             return 0
