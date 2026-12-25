@@ -4,21 +4,22 @@ from collections.abc import AsyncGenerator
 import httpx
 from httpx_sse import SSEError, aconnect_sse
 
-from .base import Message, ProviderError
+from .base import BaseProvider, ProviderError
 from .errors import http_error
+from .schemas import ModelCompleted, ModelEvent, ModelRequest, ModelText
 
 ENDPOINT = "https://api.deepseek.com/chat/completions"
 
 
-class DeepSeekProvider:
+class DeepSeekProvider(BaseProvider):
     def __init__(self, key: str, *, transport: httpx.AsyncBaseTransport | None = None):
         self._key = key
         self._transport = transport
 
-    async def stream(self, model: str, messages: list[Message]) -> AsyncGenerator[str, None]:
+    async def stream_events(self, request: ModelRequest) -> AsyncGenerator[ModelEvent, None]:
         # One client per turn keeps credentials and stream lifetime bound to this request.
         headers = {"Authorization": f"Bearer {self._key}"}
-        body = {"model": model, "messages": messages, "stream": True}
+        body = {"model": request.model, "messages": request.messages, "stream": True}
         timeout = httpx.Timeout(90.0, connect=15.0)
         stopped = visible = False
         try:
@@ -31,6 +32,7 @@ class DeepSeekProvider:
                 async for event in source.aiter_sse():
                     if event.data == "[DONE]":
                         if stopped and visible:
+                            yield ModelCompleted()
                             return
                         break
                     chunk = json.loads(event.data)
@@ -40,7 +42,7 @@ class DeepSeekProvider:
                         raise ValueError("unexpected chunk")
                     if text:
                         visible |= bool(text.strip())
-                        yield text
+                        yield ModelText(text)
                     reason = choice.get("finish_reason")
                     if reason == "length":
                         raise ProviderError("回答已截断，请缩短输入或新开会话。")
