@@ -8,12 +8,11 @@ from datetime import datetime
 from importlib.metadata import version
 from uuid import uuid4
 
-from vesper.config import create_provider
+from vesper.app.bootstrap import BACKENDS, VesperApp, open_app
 from vesper.core.events import Finished, Request, Started, TextDelta
-from vesper.core.session import Conversation
+from vesper.core.repository import SessionRepository, StorageError
+from vesper.core.runtime import ConversationRuntime
 from vesper.providers.base import ProviderError
-from vesper.storage.db import StorageError, open_db
-from vesper.storage.sessions import Sessions
 
 STATUS = {"cancelled": "已停止", "failed": "失败", "interrupted": "中断", "running": "生成中"}
 
@@ -26,9 +25,9 @@ def parser() -> argparse.ArgumentParser:
     commands = app.add_subparsers(dest="command", required=True)
     chat = commands.add_parser("chat", help="开始新会话")
     chat.add_argument(
-        "--provider", choices=("fake", "deepseek"), default="fake", help="默认使用本地回声测试"
+        "--provider", choices=tuple(BACKENDS), default="fake", help="默认使用本地回声测试"
     )
-    chat.add_argument("--model", help="DeepSeek 模型名")
+    chat.add_argument("--model", help="指定模型名")
     commands.add_parser("sessions", help="列出本地会话")
     resume = commands.add_parser("resume", help="查看并继续会话")
     resume.add_argument("id", help="会话 ID")
@@ -40,14 +39,14 @@ def visible(text: str) -> str:
     return "".join(c for c in text if c in "\n\t" or c.isprintable() or c == "\u200d")
 
 
-def show_history(store: Sessions, sid: str) -> None:
+def show_history(store: SessionRepository, sid: str) -> None:
     for row in store.history(sid):
         print("你    " + visible(row.text))
         label = "" if row.status == "completed" else f" [{STATUS[row.status]}]"
         print("晚星  " + visible(row.reply) + label)
 
 
-async def reply(chat: Conversation, request: Request) -> bool:
+async def reply(chat: ConversationRuntime, request: Request) -> bool:
     loop = asyncio.get_running_loop()
 
     def stop(*_):
@@ -73,7 +72,8 @@ async def reply(chat: Conversation, request: Request) -> bool:
     return False
 
 
-async def run(args: argparse.Namespace, store: Sessions) -> int:
+async def run(args: argparse.Namespace, app: VesperApp) -> int:
+    store = app.sessions
     if args.command == "sessions":
         sessions = store.list_sessions()
         if not sessions:
@@ -90,22 +90,20 @@ async def run(args: argparse.Namespace, store: Sessions) -> int:
         show_history(store, sid)
     else:
         sid, name = uuid4().hex, args.provider
-        if name == "fake" and args.model:
-            raise ProviderError("--model 仅适用于 DeepSeek。")
-        model = "echo" if name == "fake" else (args.model or "").strip()
+        model = app.backends[name].select_model(args.model)
 
     try:
-        provider = create_provider(name, model)
+        chat = app.connect(name, model)
     except ProviderError as exc:
         if args.command == "resume":
             print(f"只读模式 · {exc}", file=sys.stderr)
             return 0
         raise
     if args.command == "chat":
-        label = "fake · 本地回声测试" if name == "fake" else f"DeepSeek · {visible(model)}"
+        backend = app.backends[name]
+        label = backend.label if backend.fixed_model else f"{backend.label} · {visible(model)}"
         print(f"新会话 {sid}  ·  {label}")
     print("输入 /exit 退出，生成中按 Ctrl+C 停止。")
-    chat = Conversation(store, provider)
     code = 0
     while True:
         try:
@@ -127,8 +125,8 @@ def main() -> int:
             stream.reconfigure(encoding="utf-8")
     args = parser().parse_args()
     try:
-        with open_db() as db:
-            return asyncio.run(run(args, Sessions(db)))
+        with open_app() as app:
+            return asyncio.run(run(args, app))
     except (ProviderError, StorageError) as exc:
         print(str(exc), file=sys.stderr)
     except (OSError, sqlite3.Error):
