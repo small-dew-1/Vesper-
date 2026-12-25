@@ -16,6 +16,7 @@ class CodexAgent(BaseAgent):
         history = request.snapshot.messages()[:-1] if request.snapshot else []
         prompt = json.dumps({"history": history, "current": request.text}, ensure_ascii=False)
         try:
+            client.ensure_enabled()
             async with client.session(isolated=True) as rpc:
                 await client.require_chatgpt(rpc)
                 thread = await client.start_thread(rpc, request.model)

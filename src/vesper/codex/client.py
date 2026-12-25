@@ -5,8 +5,14 @@ from collections.abc import AsyncGenerator, Callable
 from urllib.parse import urlsplit
 
 from vesper.providers.base import ProviderError
+from vesper.settings import codex_disabled
 
 from .rpc import Rpc, session
+
+
+def ensure_enabled() -> None:
+    if codex_disabled().exists():
+        raise ProviderError("当前配置已停用 Codex，请运行 vesper connect codex。")
 
 
 async def account(rpc: Rpc) -> str | None:

@@ -10,6 +10,7 @@ from uuid import uuid4
 from vesper.agents.base import AgentError, AgentText, BaseAgent
 from vesper.agents.codex import CodexAgent
 from vesper.agents.registry import AgentRegistry
+from vesper.codex.client import ensure_enabled
 from vesper.codex.rpc import executable
 from vesper.context.manager import ContextManager
 from vesper.core.events import Request
@@ -40,6 +41,7 @@ class Backend:
 def _codex(_sessions: SessionRepository, model: str) -> CodexAgent:
     if not model.strip():
         raise ProviderError("请指定 Codex 模型。")
+    ensure_enabled()
     executable()
     return CodexAgent()
 

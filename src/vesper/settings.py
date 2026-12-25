@@ -2,9 +2,14 @@ import os
 import sys
 from dataclasses import dataclass
 from hashlib import sha256
+from pathlib import Path
 
 from vesper.providers.base import ProviderError
 from vesper.storage.paths import data_dir
+
+
+def codex_disabled() -> Path:
+    return data_dir() / "codex.disabled"
 
 
 def _vault():

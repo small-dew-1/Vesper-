@@ -3,7 +3,9 @@
 import asyncio
 import json
 import os
+import re
 import shutil
+import subprocess
 from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -109,6 +111,7 @@ class Rpc:
     def __init__(self, process: asyncio.subprocess.Process, cwd: str):
         self.process = process
         self.cwd = cwd
+        self.version = ""
         self.sequence = 0
         self.pending: deque[dict] = deque()
 
@@ -171,6 +174,9 @@ async def session(*, isolated: bool = False) -> AsyncIterator[Rpc]:
                 binary,
                 "app-server",
                 cwd=cwd,
+                # Let Vesper own Ctrl+C and send turn/interrupt before terminating Codex.
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+                start_new_session=os.name != "nt",
                 env=child_env(),
                 limit=4 * 1024 * 1024,
                 stdin=asyncio.subprocess.PIPE,
@@ -179,7 +185,7 @@ async def session(*, isolated: bool = False) -> AsyncIterator[Rpc]:
             )
             try:
                 rpc = Rpc(process, cwd)
-                await rpc.call(
+                info = await rpc.call(
                     "initialize",
                     {
                         "clientInfo": {
@@ -189,6 +195,10 @@ async def session(*, isolated: bool = False) -> AsyncIterator[Rpc]:
                         "capabilities": {"experimentalApi": True},
                     },
                 )
+                # Never display the raw user agent, which may include host information.
+                match = re.search(r"/(\d+\.\d+\.\d+[.\w-]*)", info.get("userAgent", ""))
+                if match:
+                    rpc.version = match.group(1)
                 await rpc.write({"method": "initialized", "params": {}})
                 yield rpc
             finally:

@@ -9,6 +9,8 @@ from importlib.metadata import version
 from uuid import uuid4
 
 from vesper.app.bootstrap import BACKENDS, VesperApp, open_app
+from vesper.app.connections import resolve_codex_model
+from vesper.cli import connections
 from vesper.core.events import (
     CheckpointSaved,
     Finished,
@@ -31,6 +33,7 @@ def parser() -> argparse.ArgumentParser:
         "--version", action="version", version="Vesper " + version("vesper-personal-agent")
     )
     commands = app.add_subparsers(dest="command", required=True)
+    connections.register(commands)
     chat = commands.add_parser("chat", help="开始新会话")
     chat.add_argument(
         "--provider", choices=tuple(BACKENDS), default="fake", help="默认使用本地回声测试"
@@ -88,7 +91,7 @@ async def reply(chat: ConversationRuntime, request: Request) -> bool:
     return False
 
 
-def select_model(
+async def select_model(
     app: VesperApp, sid: str, current: tuple[str, str], agent: str, words: list[str]
 ) -> ConversationRuntime | None:
     name, model = current
@@ -101,15 +104,23 @@ def select_model(
         raise ProviderError("用法：/model <后端> [模型名]，输入 /model 查看后端。")
     target = words[1]
     if target != name:
+        history = app.sessions.recent_completed(sid, 10)
+        if history:
+            print("下轮会随输入发送以下成功对话：")
+            for message in history:
+                print(f"  {message['role']}  {visible(message['content'])}")
         answer = input(f"后续输入和最多 10 轮成功历史将交给 {target}，输入 yes 确认：")
         if answer.strip().lower() != "yes":
             print("已取消切换。")
             return None
+    chosen = words[2] if len(words) == 3 else None
+    if target == "codex":
+        chosen = await resolve_codex_model(chosen)
     return app.switch_model(
         sid,
         current,
         target,
-        words[2] if len(words) == 3 else None,
+        chosen,
         confirmed=True,
         agent_name=agent,
     )
@@ -137,6 +148,8 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
 
     agent = args.agent
     try:
+        if name == "codex":
+            model = await resolve_codex_model(model)
         chat = app.connect(name, model, agent)
     except ProviderError as exc:
         if args.command == "resume":
@@ -149,7 +162,8 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
         label = backend.label if backend.fixed_model else f"{backend.label} · {visible(model)}"
         print(f"新会话 {sid}  ·  {label}")
     print(
-        "/model 切换模型，/agent 切换助手，/continue 恢复检查点，/exit 退出，生成中按 Ctrl+C 停止。"
+        "/connect 连接，/models 列表，/model 切换模型，/agent 切换助手，"
+        "/continue 恢复检查点，/exit 退出，生成中按 Ctrl+C 停止。"
     )
     code = 0
     while True:
@@ -163,6 +177,23 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
         if not text:
             continue
         words = text.split()
+        if words[0] in ("/connect", "/models", "/doctor"):
+            try:
+                action = words[0][1:]
+                if len(words) > 2 or (action == "doctor" and len(words) > 1):
+                    raise ProviderError("用法：/connect [后端]、/models [后端]、/doctor。")
+                target = words[1] if len(words) == 2 else (name if action == "models" else None)
+                connected = await connections.command(action, target)
+                if action == "connect":
+                    if connected == name:
+                        # Rebuild only the client whose credential was rotated.
+                        chat = app.connect(name, model, agent)
+                    print("使用 /model <后端> [模型名] 切换当前会话。")
+            except EOFError:
+                return code
+            except ProviderError as exc:
+                print(str(exc), file=sys.stderr)
+            continue
         if words[0] == "/agent":
             if len(words) != 2:
                 print(f"当前 {agent}。/agent <名称>，可用：{', '.join(app.agents.names())}")
@@ -185,7 +216,7 @@ async def run(args: argparse.Namespace, app: VesperApp) -> int:
             continue
         if words[0] == "/model":
             try:
-                switched = select_model(app, sid, (name, model), agent, words)
+                switched = await select_model(app, sid, (name, model), agent, words)
             except EOFError:
                 return code
             except (ProviderError, StorageError) as exc:
@@ -210,13 +241,16 @@ def main() -> int:
             stream.reconfigure(encoding="utf-8")
     args = parser().parse_args()
     try:
+        if args.command in ("doctor", "connect", "disconnect", "models"):
+            asyncio.run(connections.command(args.command, getattr(args, "provider", None)))
+            return 0
         with open_app() as app:
             return asyncio.run(run(args, app))
     except (ProviderError, StorageError) as exc:
         print(str(exc), file=sys.stderr)
     except (OSError, sqlite3.Error):
         print("无法读写本地数据，请检查目录权限、可用空间及数据库占用。", file=sys.stderr)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         print()
         return 130
     return 1

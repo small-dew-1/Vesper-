@@ -13,7 +13,8 @@ from vesper.providers.base import ProviderError
 
 
 @pytest.fixture
-def server(monkeypatch):
+def server(monkeypatch, tmp_path):
+    monkeypatch.setenv("VESPER_HOME", str(tmp_path))
     conn = AsyncMock()
     conn.cwd = "empty"
 
