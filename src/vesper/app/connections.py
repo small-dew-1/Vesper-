@@ -59,6 +59,11 @@ def disconnect(name: str) -> str:
     return f"系统密钥库中已无此配置的 {name} 密钥。" + hint
 
 
+def agent_modes(name: str) -> tuple[str, ...]:
+    """Expose supported modes before authentication. connect() checks the model again."""
+    return ("chat", "tools") if name in ("deepseek", "fake") else ("chat",)
+
+
 async def diagnose(name: str) -> str:
     if name == "fake":
         return "本地回声 · 离线可用 · chat / tools"
@@ -73,5 +78,5 @@ async def diagnose(name: str) -> str:
         if endpoint.from_env()
         else ("系统密钥库" if endpoint.saved() else "未设置密钥")
     )
-    modes = "chat / tools" if name == "deepseek" else "chat"
+    modes = " / ".join(agent_modes(name))
     return f"{source} · {endpoint.url} · {modes}（未联网验证）"

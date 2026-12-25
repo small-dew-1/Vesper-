@@ -5,13 +5,11 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QLabel, QPushButton
 
-VIOLET = "#6554ce"
-INK = "#25243b"
-
 PATHS = {
     "send": "M12 19V5 M5 12l7-7 7 7",
     "stop": "M7 7h10v10H7z",
     "copy": "M9 9h11v12H9z M15 5V3H4v12h1",
+    "check": "M4 12l5 5L20 6",
     "new": "M12 5v14 M5 12h14",
     "chat": "M5 4h14q2 0 2 2v10q0 2-2 2H9l-5 3v-4q-1 0-1-2V6q0-2 2-2z",
     "search": "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6",
@@ -51,8 +49,20 @@ def icon(name: str, color: str = "#66647d", size: int = 18) -> QIcon:
     return QIcon(image)
 
 
-def button(text="", glyph="", kind="flat", tip="", color="#66647d"):
-    b = QPushButton(text)
+class Picker(QPushButton):
+    """Draw the chevron independently of available font glyphs."""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.isEnabled():
+            with QPainter(self) as painter:
+                icon("down", size=14).paint(
+                    painter, self.width() - 23, (self.height() - 14) // 2, 14, 14
+                )
+
+
+def button(text="", glyph="", kind="flat", tip="", color="#66647d", *, picker=False):
+    b = Picker(text) if picker else QPushButton(text)
     b.setObjectName(kind)
     b.setCursor(Qt.PointingHandCursor)
     if glyph:
@@ -83,6 +93,8 @@ QMenu::item:selected { background:#ebe8fa; }
 QLabel#brand { font-family:"Segoe UI"; font-size:23px; font-weight:700; color:#302a50; }
 QLineEdit, QComboBox { border:1px solid #e3e2ee; background:#fff; padding:8px; border-radius:9px; }
 QLineEdit:focus, QComboBox:focus { border-color:#a99aed; }
+QComboBox::drop-down { border:none; width:26px; }
+QComboBox QAbstractItemView { background:white; selection-background-color:#e8e4fc; selection-color:#483798; }
 QListWidget { background:transparent; border:none; outline:none; }
 QListWidget::item { color:#555269; padding:10px 6px; border-radius:8px; }
 QListWidget::item:hover { background:#eeedf6; }
@@ -105,6 +117,7 @@ QPushButton#send { border-radius:18px; padding:0; }
 QPushButton#send:disabled { background:#c5bfeb; }
 QPushButton#outline { background:#fff; border:1px solid #e4e3ee; }
 QPushButton#outline:hover { background:#f7f5ff; border-color:#c2baea; }
+Picker, Picker#outline { padding-right:29px; }
 QPushButton:disabled { color:#a3a2b2; }
 QPushButton:focus { border:1px solid #a99aed; }
 QPushButton#small { padding:3px; border-radius:6px; }

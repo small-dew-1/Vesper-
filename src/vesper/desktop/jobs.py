@@ -4,13 +4,14 @@ import asyncio
 import logging
 import sqlite3
 from collections.abc import Awaitable, Callable
-from contextlib import aclosing
-from dataclasses import dataclass
+from contextlib import aclosing, suppress
+from dataclasses import dataclass, replace
 from threading import Event
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from vesper.app.bootstrap import open_app
+from vesper.app.connections import diagnose
 from vesper.core.events import Request
 from vesper.core.repository import Session, StorageError, Transcript
 from vesper.providers.base import ProviderError
@@ -85,9 +86,10 @@ class Page:
     sessions: list[Session]
     history: list[Transcript]
     readonly: str = ""
+    checkpoint: Request | None = None
 
 
-async def read_page(sid: str, publish: Publish) -> Page:
+async def read_page(sid: str, publish: Publish, *, check_login: bool = False) -> Page:
     with open_app() as app:
         sessions = app.sessions.list_sessions()
         page = Page(sessions, app.sessions.history(sid))
@@ -95,15 +97,32 @@ async def read_page(sid: str, publish: Publish) -> Page:
         if selected:
             try:
                 app.connect(selected.provider, selected.model)
+                if check_login and selected.provider == "codex":
+                    await diagnose("codex")
             except ProviderError as exc:
                 page.readonly = str(exc)
+            if app.sessions.journal and page.history and page.history[-1].status != "completed":
+                with suppress(StorageError):
+                    # Only send a reference to Qt. Keep tool payloads in the worker.
+                    page.checkpoint = replace(app.sessions.journal.latest(sid), resume_payload=None)
         return page
 
 
 async def converse(request: Request, publish: Publish):
     # Create and release the SQLite connection on the same thread as the stream.
     with open_app() as app:
-        runtime = app.connect(request.provider, request.model, request.agent)
+        if request.resume_from:
+            runtime, latest = app.resume_run(request.session_id)
+            if (latest.resume_from, latest.provider, latest.model, latest.agent) != (
+                request.resume_from,
+                request.provider,
+                request.model,
+                request.agent,
+            ):
+                raise StorageError("检查点已变化，请刷新会话。")
+            request = replace(latest, request_id=request.request_id)
+        else:
+            runtime = app.connect(request.provider, request.model, request.agent)
         async with aclosing(runtime.send(request)) as stream:
             async for event in stream:
                 publish(event)

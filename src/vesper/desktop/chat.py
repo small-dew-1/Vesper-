@@ -141,12 +141,10 @@ class Bubble(QWidget):
 
     def copy_text(self):
         QGuiApplication.clipboard().setText(self.body.toPlainText())
-        self.copy.setText("✓")
-        self.copy.setIcon(icon("copy", size=1))
+        self.copy.setIcon(icon("check", "#6554ce"))
         QTimer.singleShot(1300, self, self.restore_icon)
 
     def restore_icon(self):
-        self.copy.setText("")
         self.copy.setIcon(icon("copy"))
 
     def resizeEvent(self, event):
@@ -186,6 +184,7 @@ class Conversation(QWidget):
         self.rows.addStretch()
         self.scroll.setWidget(pane)
         self.stack.addWidget(self.scroll)
+        self.earlier = []
         self.follow = True
         bar = self.scroll.verticalScrollBar()
         bar.valueChanged.connect(self._track)
@@ -205,10 +204,31 @@ class Conversation(QWidget):
         return row
 
     def show_history(self, history: list[Transcript]):
+        # Keep the widget count bounded for multi-year conversations. The runtime
+        # selects its own context independently of the visible history.
         while self.rows.count() > 1:
             self.rows.takeAt(0).widget().deleteLater()
         self.stack.setCurrentIndex(0)
         self.follow = True
-        for row in history:
+        self.earlier = history[:-20]
+        if self.earlier:
+            more = button("加载更早的对话")
+            more.clicked.connect(self.load_earlier)
+            self.rows.insertWidget(0, more)
+        for row in history[-20:]:
             self.append(row.text, True)
             self.append(row.reply or "…").status.setText(STATUS.get(row.status, ""))
+
+    def load_earlier(self):
+        bar = self.scroll.verticalScrollBar()
+        old = bar.maximum()
+        self.follow = False
+        for row in reversed(self.earlier[-20:]):
+            answer = Bubble(False, row.reply or "…")
+            answer.status.setText(STATUS.get(row.status, ""))
+            self.rows.insertWidget(1, answer)
+            self.rows.insertWidget(1, Bubble(True, row.text))
+        self.earlier = self.earlier[:-20]
+        if not self.earlier:
+            self.rows.takeAt(0).widget().deleteLater()
+        QTimer.singleShot(0, self, lambda: bar.setValue(max(0, bar.maximum() - old)))

@@ -3,19 +3,29 @@ from dataclasses import dataclass
 from functools import partial
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QFont, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
     QMainWindow,
+    QMenu,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from vesper.core.events import Finished, Request, Started, TextDelta
+from vesper.app.connections import agent_modes
+from vesper.core.events import (
+    CheckpointSaved,
+    Finished,
+    Request,
+    Started,
+    TextDelta,
+    ToolFinished,
+    ToolStarted,
+)
 
 from .chat import Composer, Conversation
 from .connections import Connections, model_title
@@ -55,6 +65,7 @@ class MainWindow(QMainWindow):
         self.answer = None
         self.sessions = []
         self.dialog = None
+        self.checkpoint = None
         base = QWidget()
         base.setObjectName("base")
         self.setCentralWidget(base)
@@ -83,7 +94,9 @@ class MainWindow(QMainWindow):
         self.title = label("新对话", "title")
         self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.top.addWidget(self.title, 1)
-        self.models = button(glyph="model", kind="outline", tip="选择模型", color="#6451c3")
+        self.models = button(
+            glyph="model", kind="outline", tip="选择模型", color="#6451c3", picker=True
+        )
         self.models.clicked.connect(self.settings)
         self.top.addWidget(self.models)
         main.addWidget(header)
@@ -95,8 +108,18 @@ class MainWindow(QMainWindow):
         content.setContentsMargins(32, 0, 32, 22)
         content.setSpacing(10)
         self.chat = Conversation()
+        # Coalesce high-frequency provider deltas before relaying out wrapped text.
+        self.paint_timer = QTimer(self)
+        self.paint_timer.setSingleShot(True)
+        self.paint_timer.timeout.connect(self.paint_reply)
         self.connect_button = button("  连接模型", "settings", "outline", color="#6451c3")
         self.connect_button.clicked.connect(self.settings)
+        self.try_echo = button("  试试回声", "chat", "outline", color="#6451c3")
+        self.try_echo.clicked.connect(lambda: self.example("你好，晚星！", "chat"))
+        self.clock = button("  现在几点", "clock", "outline", color="#6451c3")
+        self.clock.clicked.connect(lambda: self.example("现在几点了？", "tools"))
+        self.chat.suggestions.addWidget(self.try_echo)
+        self.chat.suggestions.addWidget(self.clock)
         self.chat.suggestions.addWidget(self.connect_button)
         self.chat.suggestions.addStretch()
         content.addWidget(self.chat, 1)
@@ -104,7 +127,18 @@ class MainWindow(QMainWindow):
         self.notice.setWordWrap(True)
         self.notice.hide()
         content.addWidget(self.notice)
+        self.resume = button(
+            "  从上次工具检查点继续",
+            "refresh",
+            "outline",
+            tip="沿用原模型和原助手继续未完成的工具对话",
+        )
+        self.resume.clicked.connect(self.resume_run)
+        content.addWidget(self.resume)
         self.composer = Composer()
+        self.mode = button(glyph="spark", tip="选择助手模式", color="#6554ce", picker=True)
+        self.mode.clicked.connect(self.choose_mode)
+        self.composer.actions.insertWidget(0, self.mode)
         self.edit = self.composer.edit
         self.composer.send.clicked.connect(self.send_or_stop)
         self.edit.submit.connect(self.submit)
@@ -132,6 +166,33 @@ class MainWindow(QMainWindow):
         self.jobs.add(job)
         job.start()
         return job
+
+    def choose_mode(self):
+        menu = QMenu(self)
+        for key, title in (("chat", "普通对话"), ("tools", "工具助手 · 本机时间")):
+            if key not in agent_modes(self.target[0]):
+                continue
+            action = menu.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(self.agent == key)
+            action.setData(key)
+        choice = menu.exec(self.mode.mapToGlobal(self.mode.rect().topLeft()))
+        if choice:
+            self.agent = choice.data()
+            self.controls()
+        menu.deleteLater()
+
+    def example(self, text, agent):
+        self.agent = agent
+        if not self.edit.toPlainText().strip():
+            self.edit.setPlainText(text)
+            self.submit()
+        self.edit.setFocus()
+        self.controls()
+
+    def resume_run(self):
+        if self.checkpoint and self.sid not in self.runs and not self.loading and not self.readonly:
+            self.start(self.checkpoint)
 
     def focus_search(self):
         self.sidebar.show()
@@ -178,10 +239,12 @@ class MainWindow(QMainWindow):
     def select(self, sid):
         if sid == self.sid:
             return
+        self.composer.hint.setText("Enter 发送   ·   Shift + Enter 换行")
         self.drafts[self.sid] = self.edit.toPlainText()
         self.agents[self.sid] = self.agent
         self.sid = sid
         self.agent = self.agents.get(sid, "chat")
+        self.checkpoint = None
         self.target = ("fake", "echo")
         self.readonly = ""
         self.title.setText("新对话")
@@ -214,10 +277,13 @@ class MainWindow(QMainWindow):
             selected = next((s for s in page.sessions if s.id == self.sid), None)
             if selected:
                 self.target = (selected.provider, selected.model)
+                if self.agent not in agent_modes(selected.provider):
+                    self.agent = "chat"
                 self.title.setText(" ".join(selected.title.split()))
             if self.readonly and not page.readonly:
                 self.notice.hide()
             self.readonly = page.readonly
+            self.checkpoint = page.checkpoint
             live = self.runs.get(self.sid)
             if live:
                 if self.answer is None:
@@ -232,16 +298,26 @@ class MainWindow(QMainWindow):
                 self.warn("只读模式 · " + self.readonly)
             self.controls()
 
-        self.work(partial(read_page, self.sid), apply)
+        self.work(
+            partial(read_page, self.sid, check_login=self.loading or bool(self.readonly)), apply
+        )
 
     def controls(self):
         busy = self.sid in self.runs
+        self.resume.setVisible(
+            bool(self.checkpoint and not self.readonly and not busy and not self.loading)
+        )
+        multiple = len(agent_modes(self.target[0])) > 1
+        self.mode.setText("  普通对话" if self.agent == "chat" else "  工具助手")
+        self.mode.setEnabled(multiple and not busy and not self.loading)
+        self.mode.setIcon(icon("spark" if self.agent == "chat" else "tools", "#6554ce"))
+        for widget in (self.clock, self.try_echo):
+            widget.setVisible(self.target[0] == "fake")
+            widget.setEnabled(not self.loading and not busy and not self.edit.toPlainText().strip())
         for widget in (self.models, self.sidebar.settings, self.connect_button):
             widget.setEnabled(not self.loading and not busy)
         name = model_title(self.target)
-        self.models.setText(
-            "  " + self.models.fontMetrics().elidedText(name, Qt.ElideRight, 235) + "   ▾"
-        )
+        self.models.setText("  " + self.models.fontMetrics().elidedText(name, Qt.ElideRight, 235))
         self.chat.subtitle.setText(
             "当前为离线回声模式，连接模型后即可开始智能对话。"
             if self.target[0] == "fake"
@@ -264,6 +340,11 @@ class MainWindow(QMainWindow):
         else:
             self.submit()
 
+    def paint_reply(self):
+        live = self.runs.get(self.sid)
+        if live and self.answer:
+            self.answer.body.update_text(live.reply)
+
     def show_run(self, run):
         self.chat.follow = True
         self.chat.append(run.request.text, True)
@@ -280,6 +361,8 @@ class MainWindow(QMainWindow):
 
     def start(self, request):
         sid = request.session_id
+        self.checkpoint = None
+        self.composer.hint.setText("Enter 发送   ·   Shift + Enter 换行")
         self.notice.hide()
         self.edit.setFocus()
 
@@ -291,8 +374,17 @@ class MainWindow(QMainWindow):
                 self.refresh()
             elif isinstance(event, TextDelta):
                 run.reply += event.text
+                if self.sid == sid and not self.paint_timer.isActive():
+                    self.paint_timer.start(32)
+            elif isinstance(event, (ToolStarted, ToolFinished, CheckpointSaved)):
+                if isinstance(event, CheckpointSaved):
+                    run.detail = f"已保存第 {event.step} 步检查点"
+                else:
+                    run.detail = (
+                        "正在调用 " if isinstance(event, ToolStarted) else "已完成 "
+                    ) + event.name
                 if self.sid == sid and self.answer:
-                    self.answer.body.update_text(run.reply)
+                    self.answer.status.setText(run.detail)
             elif (
                 isinstance(event, Finished)
                 and event.detail
@@ -303,10 +395,12 @@ class MainWindow(QMainWindow):
 
         def done(_, error):
             self.runs.pop(sid, None)
+            if not error and run.detail and self.sid == sid and not self.notice.isVisible():
+                self.composer.hint.setText(run.detail)
             if error:
                 if sid == self.sid:
                     self.warn(error)
-                    if not self.edit.toPlainText():
+                    if not request.resume_from and not self.edit.toPlainText():
                         self.edit.setPlainText(request.text)
                 else:
                     self.drafts.setdefault(sid, request.text)
@@ -326,7 +420,7 @@ class MainWindow(QMainWindow):
         if self.dialog:
             event.ignore()
             self.closing = True
-            self.dialog.reject()
+            QTimer.singleShot(0, self.dialog.reject)
             return
         if self.jobs:
             self.closing = True

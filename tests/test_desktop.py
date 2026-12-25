@@ -233,3 +233,46 @@ def test_cancel_device_login(window, monkeypatch):
     assert cancelled
     with open_app() as app:
         assert "private" not in "".join(app.sessions.db.iterdump())
+
+
+def test_clock_and_checkpoint(window):
+    import json
+    from dataclasses import asdict
+
+    from vesper.core.events import CheckpointSaved, Request
+    from vesper.providers.schemas import ToolRound
+    from vesper.tools.base import ToolCall, ToolResult
+
+    w = window
+    w.clock.click()
+    until(lambda: not w.jobs)
+    assert w.agent == "tools"
+    assert "当前时间" in w.history[-1].reply
+    assert "检查点" in w.composer.hint.text()
+    assert not w.resume.isVisible()
+    with open_app() as app:
+        repo = app.sessions
+        req = Request(w.sid, "old", "fake", "echo", "time", "tools")
+        repo.start_turn(req)
+        batch = ToolRound("", (ToolResult(ToolCall("a", "get_current_time", "{}"), "12:00"),))
+        repo.journal.record(
+            "old", CheckpointSaved(1, json.dumps({"version": 1, "rounds": [asdict(batch)]}))
+        )
+        repo.finish("old", "cancelled", "")
+    w.refresh()
+    until(lambda: not w.jobs)
+    assert w.resume.isVisible() and w.checkpoint.resume_payload is None
+    w.resume.click()
+    until(lambda: not w.jobs)
+    assert w.history[-1].reply == "当前时间：12:00" and not w.resume.isVisible()
+
+
+def test_plain_text_and_wrapping(window):
+    w = window
+    w.resize(820, 590)
+    row = w.chat.append("<b>原始消息</b>" + "a" * 250)
+    until(lambda: row.body.isVisible())
+    assert "<b>" in row.body.toPlainText()
+    assert row.body.height() > row.body.fontMetrics().height() * 3
+    row.copy.click()
+    assert QApplication.clipboard().text() == row.body.toPlainText()
