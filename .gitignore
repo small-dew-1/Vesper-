@@ -1,0 +1,34 @@
+# Python and packaging
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.uv-cache/
+
+# Local state and credentials
+.env
+.env.*
+!.env.example
+.vesper/
+*.db
+*.db-*
+*.sqlite*
+*.log
+logs/
+backups/
+config.toml
+auth.json
+*.pem
+*.key
+
+# Editor and OS
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
