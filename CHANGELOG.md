@@ -1,5 +1,13 @@
 # 版本记录
 
+## 0.1.1 · 核心架构重构
+
+- 将模型协议、上下文选择、单轮执行与会话生命周期拆分。新增 BaseAgent、BaseProvider、BaseContextBuilder 和 SessionRepository，默认提供 ChatAgent、两种文本后端、滑动窗口及 SQLite 实现。
+- CLI 与未来客户端可共用应用入口。连接与请求的后端或模型不一致时，在读取历史前拒绝执行。
+- 保留原有命令、默认 10 轮上下文和第 1 版数据库格式，无需迁移。保留 v0.1.0 核心调用入口。
+- 保留原有 30 项测试并增加 16 项。Windows 上两个独立安装的 wheel 已交替读写同一临时数据库，完整性检查通过。DeepSeek 使用模拟 HTTP 回放验证。
+- 根目录 docs/ 只在本地维护，从本版本起停止 Git 跟踪，旧提交保持原样。
+
 ## 0.1.0 · 本地 CLI
 
 - 新增 chat、sessions、resume 命令、离线回声模式和 DeepSeek 文本流。
