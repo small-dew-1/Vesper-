@@ -15,6 +15,7 @@ NEW = ("deepseek", "new")
 
 
 def test_failed_switch_does_not_change_selection(tmp_path, monkeypatch):
+    monkeypatch.setattr("vesper.settings.ApiEndpoint.saved", lambda self: None)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     with open_app(tmp_path) as app:
         app.sessions.start_turn(REQ)

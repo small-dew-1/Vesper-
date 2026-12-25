@@ -79,6 +79,7 @@ async def test_failures_safe(tmp_path, caplog, response, hint):
 
 
 def test_missing_settings(monkeypatch):
+    monkeypatch.setattr("vesper.settings.ApiEndpoint.saved", lambda self: None)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     with pytest.raises(ProviderError, match="--model"):
         create_provider("deepseek", "")
